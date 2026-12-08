@@ -15,7 +15,8 @@ jobs:
   draft:
     runs-on: ubuntu-latest
     steps:
-      - run: gh release view "$TAG" -R "$REPO" > /dev/null 2>&1 || gh release create "$TAG" -R "$REPO" --draft --title "${TAG#v}" --notes "Bản cài: Mac chip M (arm64.dmg), Mac Intel (.dmg), Windows (Setup.exe). Xem hướng dẫn cài trong app/README.md."
+      - run: |
+          gh release view "$TAG" -R "$REPO" > /dev/null 2>&1 || gh release create "$TAG" -R "$REPO" --draft --title "${TAG#v}" --notes "Bản cài: Mac chip M (arm64.dmg), Mac Intel (.dmg), Windows (Setup.exe). Xem hướng dẫn cài trong app/README.md."
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
