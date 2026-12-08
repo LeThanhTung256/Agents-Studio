@@ -1,0 +1,13 @@
+{
+  "name": "agentsstudio-spike",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "scan": "node 01-scan.mjs ../Templete",
+    "session": "node 02-session.mjs ../Templete"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.333",
+    "gray-matter": "^4.0.3"
+  }
+}

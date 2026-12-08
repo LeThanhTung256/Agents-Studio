@@ -1,0 +1,42 @@
+# Bộ template game: repo riêng, không đưa vào đây
+Templete/
+
+# Phụ thuộc & bản build
+node_modules/
+dist/
+out/
+*.tsbuildinfo
+
+# Đầu ra sinh tự động
+graphify-out/
+Claude outputs/
+# báo cáo spike: sinh lại được, có chứa email/thông tin tài khoản
+spike/*.json
+!spike/package.json
+!spike/package-lock.json
+# package-lock rỗng ở gốc (gốc không phải package)
+/package-lock.json
+
+# Bí mật & cấu hình riêng máy
+.env
+.env.*
+*.pem
+*.key
+.claude/settings.local.json
+CLAUDE.local.md
+
+# Log, tạm
+*.log
+npm-debug.log*
+.vite/
+.cache/
+coverage/
+*.tmp
+
+# Hệ điều hành / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+release/

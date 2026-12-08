@@ -1,0 +1,44 @@
+# Build bản cài cho macOS (Apple Silicon + Intel) và Windows, đưa lên GitHub Releases (dạng nháp).
+# Chạy khi đẩy tag v* (vd v0.1.0, phải khớp "version" trong app/package.json), hoặc bấm tay ở tab Actions.
+# Mỗi nền tảng phải build trên đúng hệ điều hành đó: Claude Agent SDK cài file chạy Claude riêng cho từng nền tảng.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest      # Apple Silicon
+            args: --mac --arm64
+          - os: macos-15-intel    # Intel
+            args: --mac --x64
+          - os: windows-latest
+            args: --win --x64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+      - run: npm test
+        if: runner.os == 'macOS' # shortcut: test chưa kiểm trên Windows (đường dẫn, git), bật khi đã chạy thử
+      - run: npm run build
+      - run: npx electron-builder ${{ matrix.args }} --publish always
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false' # chưa có chứng chỉ ký app
