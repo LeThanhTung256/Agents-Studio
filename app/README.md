@@ -34,7 +34,7 @@ Yêu cầu: Node 20+, đã đăng nhập Claude Code bằng gói Claude, project
    - Windows: file `…Setup….exe`.
 2. Cần có tài khoản Claude (gói Pro/Max hoặc API), đăng nhập Claude Code một lần trên máy: cài Claude Code (https://claude.com/claude-code), chạy `claude`, rồi dùng lệnh `/login`. App dùng đăng nhập này.
 3. App chưa được ký nên lần đầu mở sẽ bị hệ điều hành cảnh báo:
-   - **Mac**: chuột phải vào app → Open → Open. Nếu báo "app bị hỏng", chạy `xattr -cr /Applications/AgentsStudio.app`.
+   - **Mac**: mở app một lần rồi đóng cảnh báo, vào **System Settings → Privacy & Security** và bấm **Open Anyway**. Nếu máy báo "app bị hỏng" (các bản ≤ 0.1.3), chạy `xattr -cr /Applications/AgentsStudio.app`.
    - **Windows**: SmartScreen → More info → Run anyway.
 
 ## Phát hành bản mới (cho người phát triển)

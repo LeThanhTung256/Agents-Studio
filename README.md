@@ -39,7 +39,7 @@ Download the installer for your platform from the **[latest release](https://git
 
 The builds are not code-signed yet, so your operating system will warn you the first time you open the app.
 
-- **macOS:** right-click the app and choose **Open**, then confirm. If macOS says the app is damaged, run:
+- **macOS:** open the app once and dismiss the warning. Then go to **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to AgentsStudio. You only need to do this once. If macOS reports that the app is *damaged* (builds up to 0.1.3), run:
   ```bash
   xattr -cr /Applications/AgentsStudio.app
   ```
