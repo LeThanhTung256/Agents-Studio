@@ -1,6 +1,6 @@
 {
   "name": "agents-studio",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "main": "electron/main.cjs",
@@ -63,7 +63,13 @@
     },
     "publish": {
       "provider": "github",
+      "owner": "LeThanhTung256",
+      "repo": "Agents-Studio",
       "releaseType": "draft"
     }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/LeThanhTung256/Agents-Studio.git"
   }
 }
