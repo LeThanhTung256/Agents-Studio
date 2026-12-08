@@ -1,18 +1,28 @@
 # Build bản cài cho macOS (Apple Silicon + Intel) và Windows, đưa lên GitHub Releases (dạng nháp).
-# Chạy khi đẩy tag v* (vd v0.1.0, phải khớp "version" trong app/package.json), hoặc bấm tay ở tab Actions.
+# Chạy khi đẩy tag v* (vd v0.1.0, phải khớp "version" trong app/package.json).
 # Mỗi nền tảng phải build trên đúng hệ điều hành đó: Claude Agent SDK cài file chạy Claude riêng cho từng nền tảng.
 name: Release
 
 on:
   push:
     tags: ['v*']
-  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
+  # Tạo bản nháp một lần trước: nếu để 3 job build cùng tạo thì ra nhiều bản nháp trùng, file cài bị chia ra
+  draft:
+    runs-on: ubuntu-latest
+    steps:
+      - run: gh release view "$TAG" -R "$REPO" > /dev/null 2>&1 || gh release create "$TAG" -R "$REPO" --draft --title "${TAG#v}" --notes "Bản cài: Mac chip M (arm64.dmg), Mac Intel (.dmg), Windows (Setup.exe). Xem hướng dẫn cài trong app/README.md."
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+
   build:
+    needs: draft
     strategy:
       fail-fast: false
       matrix:
