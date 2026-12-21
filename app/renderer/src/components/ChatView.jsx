@@ -223,7 +223,7 @@ export default function ChatView({ ctx, conv, detached }) {
               <span className="muted small">→ {eff[a]?.model ?? 'mặc định'} ({SOURCE_VI[eff[a]?.modelSource]}) · {eff[a]?.effort ?? 'mặc định'} ({SOURCE_VI[eff[a]?.effortSource]})</span>
             </div>
           ))}
-          <div className="muted small">Thứ tự ưu tiên: lượt này › cuộc trò chuyện · agent › cuộc trò chuyện › agent (trong app) › project/file agent. Đổi model giữa phiên làm mất prompt cache: lượt kế tiếp nạp lại ngữ cảnh.</div>
+          <div className="muted small">Thứ tự ưu tiên: lượt này › cuộc trò chuyện · agent › cuộc trò chuyện › agent (trong app) › studio/file agent. Đổi model giữa phiên làm mất prompt cache: lượt kế tiếp nạp lại ngữ cảnh.</div>
         </div>
       )}
 

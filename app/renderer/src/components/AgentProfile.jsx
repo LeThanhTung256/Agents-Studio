@@ -27,12 +27,12 @@ export default function AgentProfile({ ctx, agent: a }) {
   const summarize = async () => { setBusy(true); try { await call('agent.summarize', { project, agentId: a.id }); } catch (e) { alert(e.message); } setBusy(false); };
   const remove = async () => {
     const inConvs = p.conversations.filter((c) => c.agents.includes(a.id)).map((c) => '• ' + c.title);
-    const where = studio.isElectron ? 'Thùng rác của macOS (khôi phục được từ Finder)' : 'thư mục .claude/.agents-trash/ của project';
+    const where = studio.isElectron ? 'Thùng rác của macOS (khôi phục được từ Finder)' : 'thư mục .claude/.agents-trash/ của studio';
     const msg = [
       `Xoá agent @${a.id}?`,
       '',
       `File ${a.file} sẽ được chuyển vào ${where}.`,
-      a.scope === 'user' ? '⚠️ Đây là agent DÙNG CHUNG (~/.claude/agents): xoá sẽ ảnh hưởng MỌI project.' : 'Claude Code (CLI) cũng sẽ không còn thấy agent này.',
+      a.scope === 'user' ? '⚠️ Đây là agent DÙNG CHUNG (~/.claude/agents): xoá sẽ ảnh hưởng MỌI studio.' : 'Claude Code (CLI) cũng sẽ không còn thấy agent này.',
       inConvs.length ? `\nAgent sẽ bị gỡ khỏi ${inConvs.length} cuộc trò chuyện:\n${inConvs.join('\n')}` : '',
     ].join('\n');
     if (!confirm(msg)) return;
@@ -43,7 +43,7 @@ export default function AgentProfile({ ctx, agent: a }) {
       ctx.setSel(null);
     } catch (e) { alert('Không xoá được: ' + e.message); }
   };
-  const fileModel = a.model === 'inherit' ? `inherit (theo project: Thảo luận ${p.settings.modes.discuss.model ?? 'mặc định'}, Làm việc ${p.settings.modes.work.model ?? 'mặc định'})` : a.model;
+  const fileModel = a.model === 'inherit' ? `inherit (theo studio: Thảo luận ${p.settings.modes.discuss.model ?? 'mặc định'}, Làm việc ${p.settings.modes.work.model ?? 'mặc định'})` : a.model;
 
   return (
     <div className="profile">
@@ -51,7 +51,7 @@ export default function AgentProfile({ ctx, agent: a }) {
         <Avatar agent={a} size={88} />
         <div className="grow">
           <input className="title-input big" defaultValue={nameOf(a)} key={a.id + (a.override?.displayName ?? '')} onBlur={(e) => upd({ displayName: e.target.value === a.id ? null : e.target.value })} />
-          <div className="muted">@{a.id} · {a.group}{a.domain ? ' · ' + a.domain : ''} · {a.scope === 'user' ? 'agent dùng chung' : 'agent của project'}</div>
+          <div className="muted">@{a.id} · {a.group}{a.domain ? ' · ' + a.domain : ''} · {a.scope === 'user' ? 'agent dùng chung' : a.scope === 'own' ? 'agent riêng của project' : 'agent của studio'}</div>
           <div className="avatar-tools">
             {EMOJIS.map((e) => <button key={e} className="ghost emoji" onClick={() => upd({ avatar: e })}>{e}</button>)}
             <button className="ghost" onClick={pickImage}>Tải ảnh…</button>

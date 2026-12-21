@@ -301,3 +301,12 @@ Chạy trên Mac: Claude Code 2.1.333, Agent SDK 0.3.333, gói Claude Pro.
   - Bot không đọc/sửa file và không tự nhắn agent.
   - Đo thử 1 lượt (tạo phòng họp, nhóm và phòng ban): sonnet, ≈ $0.03.
   - `create_agent` tạo file `.claude/agents/<id>.md` mới; không ghi đè agent đã có. Id được kiểm tra, công cụ chỉ chọn từ danh sách cho phép, mặc định chỉ đọc. Sau khi tạo, gọi `orch.rescan()` để các bước sau dùng được id mới ngay. Đo thử 1 lượt: ≈ $0.035.
+
+## 20. Studio và nhiều project (21/12/2026)
+- **Studio** = folder chứa `.claude` (agent, skill, CLAUDE.md). **Project** = folder code nằm ở bất kỳ đâu, được link vào studio. Studio cũ tự có một project chính là chính folder đó, dữ liệu giữ nguyên.
+- Khoá lưu trữ: project chính = đường dẫn studio; project được link = `<studio>::<id>` (`server/projects.mjs`). Id sinh mới mỗi lần link nên link lại sau khi xoá là bắt đầu trống.
+- Dùng chung cả studio: agent, hồ sơ, phòng ban, cài đặt. Riêng từng project: chat, việc, file, phiên, bộ nhớ, cuộc nhắn tin của phòng.
+- Phiên của project được link: `cwd` = project, `projectConfigRoot` = studio, CLAUDE.md của studio đưa vào system prompt, `autoMemoryDirectory` = `<studio>/.claude/project-memory/<project>/<agent>/`.
+- **Dùng thêm .claude của project** (nút ⚙︎ trên tab, mặc định tắt vì hook của project chạy lệnh trên máy): cộng agent, skill, command, hook, quy tắc quyền của project vào đội của studio; trùng tên thì studio thắng. Agent truyền qua `agents`, skill qua `additionalDirectories`, hook qua `settings` (kèm `cd` và `CLAUDE_PROJECT_DIR` về project). `allow` chỉ áp dụng khi project đã được trust. Không nạp `.mcp.json` và `env` của project.
+- `projectConfigRoot` vốn dành cho git worktree: **đã khoá phiên bản SDK**, nâng bản thì chạy `node spike/05-studio-projects.mjs`.
+- Xoá project: mất chat, việc, nhật ký, bản sao riêng, bộ nhớ, bản ghi phiên Claude Code; folder code chỉ vào Thùng rác khi chọn (hỏi lại). Xoá studio: như vậy cho mọi project, folder studio và code giữ nguyên.

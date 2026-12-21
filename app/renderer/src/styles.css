@@ -29,7 +29,7 @@ textarea { resize: none; width: 100%; } input[type=checkbox] { width: auto; marg
 
 /* launcher */
 .launcher { max-width: 640px; margin: 0 auto; padding: 40px 24px; } .launcher h1 { margin: 0 0 6px; }
-.recent { list-style: none; padding: 0; } .recent li { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r); margin-bottom: 8px; cursor: pointer; display: flex; flex-direction: column; } .recent li:hover { border-color: var(--acc); }
+.recent { list-style: none; padding: 0; } .recent li { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r); margin-bottom: 8px; display: flex; flex-direction: column; } .recent li:hover { border-color: var(--acc); }
 
 /* layout */
 .app { display: flex; flex-direction: column; height: 100%; }
@@ -219,6 +219,8 @@ input:focus, textarea:focus, select:focus { outline: none; border-color: var(--a
 .launcher-card h1 { margin: 0; font-size: 24px; } .launcher-card h3 { margin: 22px 0 8px; font-size: 13px; color: var(--mut); text-transform: uppercase; letter-spacing: .04em; }
 .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; } .brand-mark { width: 36px; height: 36px; border-radius: var(--r); background: var(--acc); color: white; display: grid; place-items: center; font-size: 20px; }
 .recent li { flex-direction: row; align-items: center; gap: 12px; border-radius: var(--r); background: var(--bg); } .recent li:hover { background: var(--acc-bg); }
+.recent li { padding: 0 8px 0 0; gap: 2px; } .recent-open, .recent-open:hover { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 10px 12px; text-align: left; background: none; border: 0; }
+.recent .title-input { flex: 1; min-width: 0; margin: 10px 12px; }
 .recent-icon { font-size: 20px; } .recent-text { display: flex; flex-direction: column; flex: 1; min-width: 0; } .recent-text .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side-tools.row-btns { flex-direction: row; } .side-tools.row-btns .primary { flex: 1; }
 
@@ -293,3 +295,12 @@ input:focus, textarea:focus, select:focus { outline: none; border-color: var(--a
 .wt-tag { border-color: var(--ok); color: var(--ok); }
 .wt-bar { display: inline-flex; align-items: center; gap: 4px; }
 .wt-bar button { font-size: 12px; padding: 2px 8px; }
+
+/* studio: thanh project + các project giữ sẵn ở nền */
+.studio { height: 100%; display: flex; flex-direction: column; } .studio-body { flex: 1; min-height: 0; position: relative; }
+.project-pane { position: absolute; inset: 0; } .project-pane.off { visibility: hidden; } /* visibility giữ được vị trí cuộn, display:none thì mất */
+.projects { display: flex; align-items: center; gap: 4px; padding: 6px 10px 0; background: var(--bg); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.project-tab { display: flex; align-items: center; border: 1px solid transparent; border-bottom: 0; border-radius: var(--r) var(--r) 0 0; max-width: 260px; } .project-tab.on { background: var(--bg2); border-color: var(--line); } .project-tab.missing { opacity: .6; }
+.project-open, .project-open:hover { background: none; border: 0; padding: 6px 10px; display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; overflow: hidden; color: var(--mut); } .project-tab.on .project-open { color: inherit; font-weight: 600; }
+.project-add { position: relative; } .project-menu { position: absolute; top: 100%; left: 0; z-index: 40; background: var(--bg2); border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--shadow); padding: 4px; display: flex; flex-direction: column; min-width: 210px; } .project-menu button { text-align: left; border: 0; background: none; } .project-menu button:hover { background: var(--acc-bg); }
+.project-tab .own-on { color: var(--acc); }

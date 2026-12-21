@@ -1,6 +1,6 @@
 # AgentsStudio (P1)
 
-App desktop (Electron) xem các agent Claude Code của một project như nhân viên: danh bạ, hồ sơ, chat 1-1 / nhóm, giao việc, tiến độ, hộp duyệt, trạng thái gói, chỉnh model/effort.
+App desktop (Electron) xem các agent Claude Code của một studio (folder có `.claude/agents`, skill, CLAUDE.md) như nhân viên: danh bạ, hồ sơ, chat 1-1 / nhóm, giao việc, tiến độ, hộp duyệt, trạng thái gói, chỉnh model/effort.
 
 ## Chạy (Terminal trên Mac)
 
@@ -10,13 +10,13 @@ npm install          # lần đầu
 npm run dev          # mở app (UI tự cập nhật khi sửa code)
 ```
 
-Mở thẳng một project: `STUDIO_PROJECT=../Templete npm run dev`
+Mở thẳng một studio: `STUDIO_PROJECT=../Templete npm run dev`
 
-Yêu cầu: Node 20+, đã đăng nhập Claude Code bằng gói Claude, project đã được trust (`claude` trong folder project một lần).
+Yêu cầu: Node 20+, đã đăng nhập Claude Code bằng gói Claude, folder studio đã được trust (`claude` trong folder đó một lần).
 
 ## Cấu trúc
 
-- `electron/`: cửa sổ (launcher, mỗi project một cửa sổ, tách cuộc trò chuyện ra cửa sổ riêng).
+- `electron/`: cửa sổ (launcher, mỗi studio một cửa sổ, tách cuộc trò chuyện ra cửa sổ riêng).
 - `server/`: lõi chạy bằng Node riêng, nói chuyện với UI qua WebSocket.
   - `scanner`: quét agent/roster/skill, theo dõi thay đổi.
   - `health`: trust, plugin, MCP, tài khoản, model, % gói. Không gọi model.

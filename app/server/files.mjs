@@ -35,6 +35,17 @@ export function writesFromEvents(eventsDir) {
   return out;
 }
 
+// Mọi mã phiên Claude Code từng dùng, kể cả phiên đã làm mới hoặc của cuộc đã xoá (để xoá project là xoá sạch bản ghi)
+export function sessionIdsFromEvents(eventsDir) {
+  let names = []; try { names = fs.readdirSync(eventsDir).filter((n) => n.endsWith('.jsonl')); } catch { return []; }
+  const ids = new Set();
+  for (const n of names) for (const line of fs.readFileSync(path.join(eventsDir, n), 'utf8').split('\n')) {
+    if (!line.includes('"sessionId"')) continue;
+    try { const e = JSON.parse(line); if (e.type === 'result' && e.data?.sessionId) ids.add(e.data.sessionId); } catch { /* dòng hỏng */ }
+  }
+  return [...ids];
+}
+
 const IMAGE = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml' };
 const TEXT_MAX = 512 * 1024;
 

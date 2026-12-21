@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { makeKey, newProjectId, splitKey } from './projects.mjs';
 
 export const DEFAULT_SETTINGS = {
   modes: {
@@ -15,6 +16,9 @@ export const DEFAULT_SETTINGS = {
   budget: { pauseAtFiveHourPct: 80, warnGroupSize: 3, maxAutoTurnsPerRound: 4 },
   hiddenGroups: [],
 };
+
+// Phần dùng chung cho mọi project của studio; còn lại (chat, việc, file, bộ nhớ, phiên…) riêng từng project
+const STUDIO_FIELDS = ['settings', 'agents', 'profiles', 'depts'];
 
 const deepMerge = (a, b) => {
   if (!b || typeof b !== 'object' || Array.isArray(b)) return b ?? a;
@@ -47,20 +51,37 @@ export class Store {
   flush() { for (const [key, t] of this.timers) { clearTimeout(t); this.writers.get(key)(); } }
 
   // ---- recent projects
-  recent() { return this._read(path.join(this.dir, 'recent.json'), []); }
-  touchRecent(p) {
-    const list = this.recent().filter((x) => x.path !== p);
-    list.unshift({ path: p, name: path.basename(p), openedAt: new Date().toISOString() });
-    fs.writeFileSync(path.join(this.dir, 'recent.json'), JSON.stringify(list.slice(0, 20), null, 2));
+  // [{ path, name (tên folder), openedAt, displayName?, favorite? }]: yêu thích trước, rồi mới mở gần nhất
+  recent() { return this._read(path.join(this.dir, 'recent.json'), []).sort((a, b) => !!b.favorite - !!a.favorite || b.openedAt.localeCompare(a.openedAt)); }
+  _saveRecent(list) {
+    const f = path.join(this.dir, 'recent.json');
+    fs.writeFileSync(f + '.tmp', JSON.stringify(list, null, 2));
+    fs.renameSync(f + '.tmp', f);
   }
+  touchRecent(p) {
+    const all = this.recent();
+    const list = [{ ...all.find((x) => x.path === p), path: p, name: path.basename(p), openedAt: new Date().toISOString() }, ...all.filter((x) => x.path !== p)];
+    let n = 0;
+    this._saveRecent(list.filter((x) => x.favorite || ++n <= 20)); // giới hạn 20 chỉ tính mục không yêu thích
+  }
+  updateRecent(p, { displayName, favorite }) {
+    this._saveRecent(this.recent().map((x) => (x.path !== p ? x : {
+      ...x, ...(displayName !== undefined && { displayName: displayName.trim() || undefined }), ...(favorite !== undefined && { favorite: !!favorite }),
+    })));
+  }
+  removeRecent(p) { this._saveRecent(this.recent().filter((x) => x.path !== p)); }
+  studioName(p) { return this.recent().find((x) => x.path === p)?.displayName ?? path.basename(p); }
 
   // ---- project state
   projectDir(p) { return path.join(this.dir, 'projects', crypto.createHash('sha1').update(p).digest('hex').slice(0, 12)); }
   project(p) {
     if (!this.projects.has(p)) {
+      const { studio, id } = splitKey(p);
       const st = this._read(path.join(this.projectDir(p), 'state.json'), {});
-      this.projects.set(p, {
+      const s = {
         path: p,
+        projects: st.projects ?? [],            // chỉ ở studio: [{ id, path, name?, addedAt, ownConfig? }] project được link
+        mainRemoved: st.mainRemoved ?? false,   // chỉ ở studio: đã xoá project chính (chính folder studio)
         settings: deepMerge(DEFAULT_SETTINGS, st.settings ?? {}),
         agents: st.agents ?? {},          // overrides của app: avatar, displayName, hidden, model, effort
         profiles: st.profiles ?? {},      // giới thiệu do Claude tóm tắt, cache theo hash file
@@ -72,16 +93,62 @@ export class Store {
         memories: st.memories ?? {},
         fileRefs: st.fileRefs ?? [],      // [{ path, addedAt }]: kho file (chỉ tham chiếu) để chèn bằng @f:
         files: st.files ?? null,          // đường dẫn tương đối -> { path, convIds, agentId, at, n }: file agent tạo/sửa; null = chưa quét nhật ký cũ      // convId -> { upto, count, text, cost, at }: bộ nhớ tóm tắt để nhắc lại bằng #[tên]
-      });
+      };
+      if (id) for (const k of STUDIO_FIELDS) Object.defineProperty(s, k, { enumerable: true, get: () => this.project(studio)[k], set: (v) => { this.project(studio)[k] = v; } });
+      this.projects.set(p, s);
     }
     return this.projects.get(p);
   }
   saveProject(p) {
-    const s = this.project(p);
+    const s = this.project(p); const { studio, id } = splitKey(p);
+    if (id) this.saveProject(studio);
     this._writeSoon('state:' + p, path.join(this.projectDir(p), 'state.json'), () => ({
-      settings: s.settings, agents: s.agents, profiles: s.profiles, conversations: s.conversations, sessions: s.sessions, tasks: s.tasks, convGroups: s.convGroups, depts: s.depts, memories: s.memories, files: s.files, fileRefs: s.fileRefs,
+      ...(id ? {} : { settings: s.settings, agents: s.agents, profiles: s.profiles, depts: s.depts, projects: s.projects, mainRemoved: s.mainRemoved }),
+      conversations: s.conversations, sessions: s.sessions, tasks: s.tasks, convGroups: s.convGroups, memories: s.memories, files: s.files, fileRefs: s.fileRefs,
     }));
   }
+  // ---- project trong studio. Luôn có ít nhất một project: hết project được link thì project chính hiện lại (trống)
+  listProjects(studio) {
+    const s = this.project(studio);
+    const linked = s.projects.map((x) => ({ ...x, key: makeKey(studio, x.id), name: x.name || path.basename(x.path) }));
+    return s.mainRemoved && linked.length ? linked : [{ id: null, key: studio, path: studio, name: path.basename(studio), main: true }, ...linked];
+  }
+  linkProject(studio, p) {
+    const s = this.project(studio);
+    if (p === studio) s.mainRemoved = false;
+    else if (!s.projects.some((x) => x.path === p)) s.projects.push({ id: newProjectId(), path: p, addedAt: Date.now() });
+    this.saveProject(studio);
+    return this.listProjects(studio).find((x) => x.path === p);
+  }
+  renameProject(key, name) {
+    const { studio, id } = splitKey(key); const x = this.project(studio).projects.find((y) => y.id === id);
+    if (!x) throw new Error('Không thấy project');
+    x.name = String(name ?? '').trim().slice(0, 60) || undefined; this.saveProject(studio);
+  }
+  setOwnConfig(key, on) {
+    const { studio, id } = splitKey(key); const x = this.project(studio).projects.find((y) => y.id === id);
+    if (!x) throw new Error('Không thấy project');
+    x.ownConfig = !!on; this.saveProject(studio);
+  }
+  // Xoá sạch dữ liệu app của một project (chat, việc, nhật ký, bản sao riêng) và bỏ khỏi studio. Phần chung của studio giữ nguyên.
+  removeProject(key) {
+    const { studio, id } = splitKey(key); const s = this.project(studio);
+    if (id) { s.projects = s.projects.filter((x) => x.id !== id); delete s.profiles['__project:' + id]; }
+    else s.mainRemoved = true;
+    this._drop(key);
+    if (!id) { // state.json của project chính còn chứa phần chung: ghi lại phần đó
+      const shared = Object.fromEntries([...STUDIO_FIELDS, 'projects', 'mainRemoved'].map((k) => [k, s[k]]));
+      Object.assign(this.project(studio), shared, { files: {} });
+    }
+    this.saveProject(studio); this.flush(); // ghi ngay: app tắt đột ngột cũng không làm project đã xoá sống lại
+  }
+  removeStudio(studio) { this._drop(studio); this.removeRecent(studio); }
+  _drop(key) {
+    clearTimeout(this.timers.get('state:' + key)); this.timers.delete('state:' + key); this.writers.delete('state:' + key);
+    this.projects.delete(key);
+    fs.rmSync(this.projectDir(key), { recursive: true, force: true });
+  }
+
   updateSettings(p, patch) { const s = this.project(p); s.settings = deepMerge(s.settings, patch); this.saveProject(p); return s.settings; }
   updateAgent(p, name, patch) {
     const s = this.project(p);

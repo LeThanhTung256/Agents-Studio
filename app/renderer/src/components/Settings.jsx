@@ -13,7 +13,7 @@ export default function Settings({ ctx, tab: initialTab = 'models', onClose }) {
     <div className="modal-bg" onClick={onClose}>
       <div className="modal wide" onClick={(e) => e.stopPropagation()}>
         <div className="tabs">
-          {[['models', 'Model & effort'], ['budget', 'Ngân sách & duyệt'], ['health', 'Sức khoẻ project'], ['roster', 'Nhóm agent'], ['appearance', 'Giao diện']].map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}
+          {[['models', 'Model & effort'], ['budget', 'Ngân sách & duyệt'], ['health', 'Sức khoẻ studio'], ['roster', 'Nhóm agent'], ['appearance', 'Giao diện']].map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}
         </div>
         {tab === 'appearance' && <Appearance />}
         {tab === 'models' && (
@@ -55,14 +55,14 @@ export default function Settings({ ctx, tab: initialTab = 'models', onClose }) {
               </select>
             </div>
             <p className="muted small">Khoá theo file: agent nhận sửa một file khi bắt đầu ghi (Write/Edit) và giữ tới hết lượt; file đang khoá hiện ở tab File bên phải. File tạo bằng lệnh Bash không được khoá. Bản sao riêng cần project dùng git; cuộc đã có bản sao vẫn dùng nó tới khi bạn bấm "Bỏ bản sao".</p>
-            <p className="muted small">Hook, rule, skill của project luôn được giữ. Số token đo với prototyper (spike/04); phần lớn chi phí Làm việc đến từ số lần agent đọc/ghi file trong lượt.</p>
-            <p className="muted small">Ở chế độ Làm việc, model ghi trong file agent được ưu tiên hơn mặc định của project. Có thể ghi đè tiếp theo agent (hồ sơ agent), theo cuộc trò chuyện, và theo từng lượt gửi.</p>
+            <p className="muted small">Hook, rule, skill của studio luôn được giữ. Số token đo với prototyper (spike/04); phần lớn chi phí Làm việc đến từ số lần agent đọc/ghi file trong lượt.</p>
+            <p className="muted small">Ở chế độ Làm việc, model ghi trong file agent được ưu tiên hơn mặc định của studio. Có thể ghi đè tiếp theo agent (hồ sơ agent), theo cuộc trò chuyện, và theo từng lượt gửi.</p>
             <p className="muted small">Danh sách model và mức effort lấy trực tiếp từ Claude Code{p.models?.length ? ` (${p.models.length} model)` : ' — chưa tải được, đang dùng danh sách dự phòng'}.</p>
           </div>
         )}
         {tab === 'budget' && (
           <div className="form">
-            <label><input type="checkbox" checked={!!st.strictApproval} onChange={(e) => set({ strictApproval: e.target.checked })} /> <b>Duyệt nghiêm ngặt</b>: mọi Write/Edit/Bash đều vào Hộp duyệt, bỏ qua quy tắc cho phép sẵn của project ({h.projectAllowRules ?? 0} quy tắc)</label>
+            <label><input type="checkbox" checked={!!st.strictApproval} onChange={(e) => set({ strictApproval: e.target.checked })} /> <b>Duyệt nghiêm ngặt</b>: mọi Write/Edit/Bash đều vào Hộp duyệt, bỏ qua quy tắc cho phép sẵn của studio ({h.projectAllowRules ?? 0} quy tắc)</label>
             <div className="kv"><span>Tạm dừng khi hạn mức 5 giờ đạt</span><input type="number" min="10" max="100" value={st.budget.pauseAtFiveHourPct} onChange={(e) => set({ budget: { pauseAtFiveHourPct: +e.target.value } })} />%</div>
             <div className="kv"><span>Cảnh báo khi nhóm có từ</span><input type="number" min="2" max="20" value={st.budget.warnGroupSize} onChange={(e) => set({ budget: { warnGroupSize: +e.target.value } })} /> agent</div>
             <div className="kv"><span>Số lượt agent tự nói tiếp tối đa mỗi vòng</span><input type="number" min="0" max="20" value={st.budget.maxAutoTurnsPerRound} onChange={(e) => set({ budget: { maxAutoTurnsPerRound: +e.target.value } })} /></div>
@@ -81,7 +81,7 @@ export default function Settings({ ctx, tab: initialTab = 'models', onClose }) {
             {(h.plugins ?? []).map((x) => <div key={x.id} className="kv"><span>{x.id}</span><b>{x.enabled ? 'bật' : 'tắt'} · {x.version}</b></div>)}
             <h4>MCP / connector</h4>
             {(h.mcp ?? []).map((x) => <div key={x.name} className="kv"><span>{x.name}</span><b className={x.status === 'connected' ? 'green' : x.status === 'failed' ? 'red' : 'warn'}>{x.status}</b></div>)}
-            <h4>Hook của project</h4>
+            <h4>Hook của studio</h4>
             <div className="chips">{(h.hooks ?? []).map((x) => <span key={x} className="chip">{x}</span>)}</div>
           </div>
         )}
@@ -127,7 +127,7 @@ function Appearance() {
       {t.colors && <div><button onClick={() => update({ colors: null })}>Bỏ màu đã chỉnh, về bộ "{PRESETS[t.preset]?.name}"</button></div>}
       <h4>Bo góc</h4>
       <div className="kv"><span>Độ bo: {t.radius}px {t.radius <= 2 ? '(vuông)' : t.radius >= 14 ? '(rất tròn)' : ''}</span><input type="range" min="0" max="18" value={t.radius} onChange={(e) => update({ radius: +e.target.value })} /></div>
-      <p className="muted small">Lưu trên máy này, áp ngay cho mọi project và mọi cửa sổ. Màu phụ (ô đang chọn, nền cảnh báo, bong bóng tin của bạn…) tự suy ra từ các màu trên.</p>
+      <p className="muted small">Lưu trên máy này, áp ngay cho mọi studio và mọi cửa sổ. Màu phụ (ô đang chọn, nền cảnh báo, bong bóng tin của bạn…) tự suy ra từ các màu trên.</p>
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { call, studio } from '../api.js';
+import { call, on, studio } from '../api.js';
 import { useProject, loadMessages } from './useProject.js';
 import { UsageBar, useAgentMap } from './Common.jsx';
 import Sidebar from './Sidebar.jsx';
@@ -11,7 +11,7 @@ import NewConversation from './NewConversation.jsx';
 import Settings from './Settings.jsx';
 import NewTask from './NewTask.jsx';
 
-export default function ProjectView({ projectPath, panel }) {
+export default function ProjectView({ projectPath, panel, active = true, projectName }) {
   const [s, d] = useProject(projectPath);
   const [sel, setSel] = useState(panel?.startsWith('conv:') ? { type: 'conv', id: panel.slice(5) } : null);
   const [modal, setModal] = useState(null);
@@ -24,9 +24,13 @@ export default function ProjectView({ projectPath, panel }) {
   // có yêu cầu duyệt mới thì mở tab Duyệt: agent đang dừng chờ bạn
   useEffect(() => { if (nApprovals > prevApprovals.current) setPanelState({ tab: 'approvals', collapsed: false }); prevApprovals.current = nApprovals; }, [nApprovals]);
 
+  // <title> của trang đè tên cửa sổ Electron, nên đặt ở đây (đổi tên hiển thị cũng cập nhật theo)
+  useEffect(() => { if (s.p?.name && !panel && active) document.title = `${s.p.root === s.p.studio ? '' : projectName + ' · '}${s.p.name} — AgentsStudio`; }, [s.p?.name, panel, active, projectName]);
+  useEffect(() => on('project.deleted', (x) => { if (panel && x.key === projectPath) window.close(); }), [panel, projectPath]);
+
   useEffect(() => { if (sel?.type === 'conv' && !s.messages[sel.id]) loadMessages(d, projectPath, sel.id); }, [sel, projectPath]);
 
-  if (s.loading) return <div className="center muted">Đang mở project…</div>;
+  if (s.loading) return <div className="center muted">Đang mở studio…</div>;
   if (s.error) return <div className="center"><div className="issue error">{s.error}</div></div>;
   const p = s.p;
   const conv = sel?.type === 'conv' ? p.conversations.find((c) => c.id === sel.id) : null;
@@ -39,7 +43,7 @@ export default function ProjectView({ projectPath, panel }) {
   return (
     <div className="app">
       <header className="topbar">
-        <b className="proj" title={projectPath}>{p.name}</b>
+        <b className="proj" title={p.studio}>{p.name}</b>
         <button className={'health ' + worst} onClick={() => setModal({ type: 'settings', tab: 'health' })}>
           {s.healthChecking ? 'Đang kiểm tra…' : worst === 'ok' ? '● Sức khoẻ tốt' : ['error', 'warn'].map((l) => [issues.filter((i) => i.level === l).length, l === 'error' ? 'lỗi' : 'cảnh báo']).filter(([n]) => n).map(([n, t]) => `${n} ${t}`).join(' · ')}
         </button>
@@ -55,7 +59,7 @@ export default function ProjectView({ projectPath, panel }) {
         {nApprovals > 0 && <button className="approve-badge" onClick={() => setPanelState({ tab: 'approvals', collapsed: false })}>Chờ duyệt <span className="badge">{nApprovals}</span></button>}
         <UsageBar plan={p.plan} />
         <button onClick={() => setModal({ type: 'settings', tab: 'models' })}>⚙︎ Cài đặt</button>
-        <button onClick={() => studio.openLauncher()} title="Mở project khác">＋ Project</button>
+        <button onClick={() => studio.openLauncher()} title="Mở studio khác">＋ Studio</button>
       </header>
       <div className={'main' + (panelState.collapsed ? ' collapsed' : '')}>
         <Sidebar ctx={ctx} sel={sel} />
@@ -84,7 +88,8 @@ function Welcome({ ctx }) {
   ];
   return (
     <div className="welcome">
-      <h2>{p.name}</h2>
+      <h2>{p.root === p.studio ? p.name : p.root.split(/[\\/]/).pop()}</h2>
+      {p.root !== p.studio && <p className="muted small">{p.root} · dùng đội của studio {p.name}</p>}
       <p className="muted">{p.agents.length} nhân sự · {groups} phòng ban · {p.skills.length} skill{p.hasClaudeMd ? ' · có CLAUDE.md' : ''}</p>
       <div className="start-cards">
         {cards.map(([icon, title, desc, onClick]) => (

@@ -25,7 +25,13 @@ export const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'
 const EDIT_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 const ASK_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode']); // cần người trả lời, không bao giờ tự duyệt
 // Tự duyệt theo cài đặt project: 'edits' = sửa file trong project, 'all' = mọi thao tác. Duyệt nghiêm ngặt luôn thắng.
-export function autoAllowed({ auto, strict, projectPath }, tool, input) {
+export function autoAllowed({ auto, strict, projectPath, studio }, tool, input) {
+  const at = (p) => path.resolve(projectPath, p); const under = (p, dir) => (p + path.sep).startsWith(path.resolve(dir) + path.sep);
+  if (studio) { // project được link: đọc folder studio (trừ bộ nhớ của người khác/project khác) và bộ nhớ của chính mình thì không cần hỏi
+    const p = input?.file_path ?? input?.path;
+    if (p && ['Read', 'Grep', 'Glob'].includes(tool) && (under(at(p), studio.memDir) || (tool === 'Read' && under(at(p), studio.path) && !under(at(p), path.join(studio.path, '.claude', 'project-memory'))))) return true;
+    if (p && !strict && EDIT_TOOLS.has(tool) && under(at(p), studio.memDir)) return true;
+  }
   if (strict || ASK_TOOLS.has(tool) || !auto || auto === 'off') return false;
   if (auto === 'all') return true;
   const fp = input?.file_path ?? input?.notebook_path;
@@ -79,7 +85,7 @@ export class AgentSession extends EventEmitter {
     super();
     Object.assign(this, {
       key: o.key, projectPath: o.projectPath, agentId: o.agentId, agentScope: o.agentScope,
-      agentExists: o.agentExists, mode: o.mode, lite: o.lite ?? false, strict: !!o.strict, auto: o.auto ?? 'off', claim: o.claim ?? null, agentDef: o.agentDef ?? null, append: o.append ?? null, workSession: o.workSession ?? null, sdkOptions: o.sdkOptions ?? null,
+      agentExists: o.agentExists, mode: o.mode, lite: o.lite ?? false, strict: !!o.strict, auto: o.auto ?? 'off', claim: o.claim ?? null, agentDef: o.agentDef ?? null, append: o.append ?? null, workSession: o.workSession ?? null, sdkOptions: o.sdkOptions ?? null, studio: o.studio ?? null,
       resumeId: o.resumeId ?? null, model: o.model ?? null, effort: o.effort ?? null,
     });
     this.status = 'idle'; this.sessionId = this.resumeId; this.info = null;
@@ -116,6 +122,14 @@ export class AgentSession extends EventEmitter {
       if (this.agentDef) options.agents = { [this.agentId]: { ...this.agentDef, tools: LITE_TOOLS } };
       else delete options.agent; // không có file agent để truyền thẳng: chạy như Claude thuần
       if (this.append) options.systemPrompt = { type: 'preset', preset: 'claude_code', append: this.append };
+    }
+    if (this.studio) { // cwd là project được link; agent, skill, hook, .mcp.json lấy từ folder studio
+      // projectConfigRoot vốn dành cho git worktree, dùng với folder rời thì chạy được nhưng SDK không hứa: đã khoá phiên bản SDK, nâng bản thì chạy spike/05
+      options.projectConfigRoot = this.studio.path;
+      options.settings = this.studio.settings;
+      if (this.studio.skillDirs?.length) options.additionalDirectories = this.studio.skillDirs;
+      options.systemPrompt = { type: 'preset', preset: 'claude_code', append: this.studio.append };
+      if (Object.keys(this.studio.agents).length) options.agents = this.studio.agents;
     }
     if (this.model) options.model = this.model;
     if (this.effort) options.effort = this.effort;

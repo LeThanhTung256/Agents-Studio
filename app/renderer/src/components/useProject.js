@@ -53,6 +53,7 @@ export function useProject(projectPath) {
     const mine = (fn) => (data, project) => { if (!project || project === projectPath || project === undefined) fn(data); };
     const offs = [
       on('project.scanned', mine((p) => d({ type: 'patchP', patch: { agents: p.agents, skills: p.skills } }))),
+      on('project.renamed', mine((name) => d({ type: 'patchP', patch: { name } }))),
       on('project.settings', mine((settings) => d({ type: 'patchP', patch: { settings } }))),
       on('health.checking', mine(() => d({ type: 'healthChecking', v: true }))),
       on('health.updated', mine(({ health, models }) => { d({ type: 'healthChecking', v: false }); d({ type: 'patchP', patch: { health, models } }); })),

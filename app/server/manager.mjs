@@ -53,8 +53,8 @@ export function managerActions(orch) {
       const bad = tools.filter((t) => !AGENT_TOOLS.includes(t));
       if (bad.length) throw new Error(`Công cụ không hợp lệ: ${bad.join(', ')}. Chọn trong: ${AGENT_TOOLS.join(', ')}`);
       if (!description?.trim() || !prompt?.trim()) throw new Error('Cần description và prompt');
-      const file = path.join(orch.projectPath, '.claude', 'agents', id + '.md');
-      if (fs.existsSync(file)) throw new Error(`Đã có file ${path.relative(orch.projectPath, file)}`);
+      const file = path.join(orch.studioPath, '.claude', 'agents', id + '.md');
+      if (fs.existsSync(file)) throw new Error(`Đã có file ${path.relative(orch.studioPath, file)}`);
       fs.mkdirSync(path.dirname(file), { recursive: true });
       const data = { name: id, description: description.trim().replace(/\s+/g, ' '), tools: tools.join(', ') };
       if (model && model !== 'inherit') data.model = model;
@@ -65,7 +65,7 @@ export function managerActions(orch) {
         st().agents[id] = o; orch.save(); orch.emit('agent.updated', { agentId: id, override: o });
       }
       if (department) orch.assignDept([id], department);
-      return { id, file: path.relative(orch.projectPath, file), department: department ?? null };
+      return { id, file: path.relative(orch.studioPath, file), department: department ?? null };
     },
     create_department: ({ name, icon }) => orch.createDept({ name, icon }),
     assign_department: ({ agents, department }) => orch.assignDept(checkAgents(agents), department),

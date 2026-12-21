@@ -3,6 +3,7 @@ contextBridge.exposeInMainWorld('studio', {
   isElectron: true,
   config: () => ipcRenderer.invoke('studio:config'),
   pickFolder: () => ipcRenderer.invoke('studio:pickFolder'),
+  newFolder: () => ipcRenderer.invoke('studio:newFolder'),
   openProject: (p) => ipcRenderer.invoke('studio:openProject', p),
   openPanel: (o) => ipcRenderer.invoke('studio:openPanel', o),
   trashItem: (file) => ipcRenderer.invoke('studio:trashItem', file),

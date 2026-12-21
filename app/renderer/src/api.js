@@ -39,10 +39,11 @@ export function on(event, cb) {
 
 export const studio = window.studio ?? {
   isElectron: false,
-  pickFolder: async () => prompt('Đường dẫn folder project:'),
+  pickFolder: async () => prompt('Đường dẫn folder studio:'),
   openProject: async (p) => { location.search = `?view=project&project=${encodeURIComponent(p)}`; },
   openPanel: async ({ project, panel }) => window.open(`?view=panel&project=${encodeURIComponent(project)}&panel=${encodeURIComponent(panel)}`, '_blank', 'width=720,height=820'),
   openLauncher: async () => { location.search = '?view=launcher'; },
+  newFolder: async () => prompt('Đường dẫn folder project mới:'),
   openPath: null, showItem: null, // chỉ có trong Electron
   pickFiles: async () => { const p = prompt('Đường dẫn file trong project (tương đối):'); return p ? [p] : null; },
 };

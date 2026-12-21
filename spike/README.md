@@ -11,3 +11,5 @@ npm run session   # phiên agent thật (~1-2 phút, tốn rất ít usage) → 
 ```
 
 Script phiên agent chỉ cho phép công cụ đọc. Lệnh ghi file sẽ bị từ chối có chủ đích để kiểm tra hộp duyệt.
+
+`node 05-studio-projects.mjs`: kiểm tra thật việc dùng chung agent cho nhiều project, bộ nhớ riêng và xoá dữ liệu (haiku, khoảng 4 lượt). Chạy lại mỗi khi nâng Agent SDK.

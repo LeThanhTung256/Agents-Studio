@@ -20,7 +20,7 @@ const FALLBACK_MODELS = [
   { value: 'haiku', name: 'Haiku', supportsEffort: true, effortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
 ];
 const EFFORT_VI = { low: 'thấp', medium: 'vừa', high: 'cao', xhigh: 'rất cao', max: 'tối đa' };
-export const SOURCE_VI = { default: 'mặc định Claude Code', project: 'project', 'agent-file': 'file agent', agent: 'agent (app)', conversation: 'cuộc trò chuyện', 'conversation-agent': 'cuộc trò chuyện · agent', turn: 'lượt này' };
+export const SOURCE_VI = { default: 'mặc định Claude Code', project: 'studio', 'agent-file': 'file agent', agent: 'agent (app)', conversation: 'cuộc trò chuyện', 'conversation-agent': 'cuộc trò chuyện · agent', turn: 'lượt này' };
 
 // Bộ chọn model + effort. value = { model, effort }; '' = kế thừa cấp trên.
 export function ModelEffortPicker({ models, value = {}, onChange, inheritLabel = 'kế thừa', compact }) {
@@ -69,7 +69,7 @@ export function UsageBar({ plan }) {
 }
 
 // Thành viên ảo: Claude thuần (không vai trò agent) — dùng cho chat không gọi agent nào
-export const CLAUDE_AGENT = { id: 'claude', virtual: true, group: 'Trợ lý', groupOrder: -1, domain: 'Trợ lý chung, không vai trò', description: 'Claude Code thuần trong project, không theo prompt của agent nào.', model: 'inherit', tools: [], disallowedTools: [], skills: [], override: { displayName: 'Claude', avatar: '✳' } };
+export const CLAUDE_AGENT = { id: 'claude', virtual: true, group: 'Trợ lý', groupOrder: -1, domain: 'Trợ lý chung, không vai trò', description: 'Claude Code thuần trong studio, không theo prompt của agent nào.', model: 'inherit', tools: [], disallowedTools: [], skills: [], override: { displayName: 'Claude', avatar: '✳' } };
 export const withClaude = (agents = []) => (agents.some((a) => a.id === 'claude') ? agents : [CLAUDE_AGENT, ...agents]);
 // Bot quản lý: sắp xếp phòng ban, nhóm, tạo cuộc trò chuyện/phòng họp (server/manager.mjs). Không vào danh sách chọn thành viên.
 export const MANAGER_ID = 'manager-bot';

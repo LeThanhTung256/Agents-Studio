@@ -5,6 +5,7 @@ import path from 'node:path';
 import { AgentSession, oneShot } from './runtime.mjs';
 import { resolveModelEffort } from './config.mjs';
 import { changedSince, resolveInProject, writesFromEvents } from './files.mjs';
+import { agentMemoryDir, readMemory, splitKey, studioSession, sweepEmptyMemory } from './projects.mjs';
 import { MANAGER_ID, MANAGER_PROMPT, managerServer } from './manager.mjs';
 import { changedFiles, createWorktree, isGitRepo, mergeWorktree, removeWorktree } from './worktree.mjs';
 
@@ -115,8 +116,9 @@ ${body}`;
 export const parseStatus = (text = '') => { const m = fold(text).match(/trang thai[*_\s]*:[*_\s]*(xong|bi chan)/); return m ? (m[1] === 'xong' ? 'done' : 'blocked') : null; };
 
 export class ProjectOrchestrator {
-  constructor({ projectPath, store, usage, getScan, emit, rescan = null }) {
-    Object.assign(this, { projectPath, store, usage, getScan, emit, rescan }); // rescan: quét lại agent ngay (bot vừa tạo file agent)
+  // key: khoá lưu trữ; studioPath: folder chứa .claude; projectPath: folder code agent làm việc. Bỏ trống = studio cũng là project.
+  constructor({ projectPath, key = null, studioPath = null, memDir = null, own = null, store, usage, getScan, emit, rescan = null }) {
+    Object.assign(this, { projectPath, _key: key, _studio: studioPath, memDir, own, store, usage, getScan, emit, rescan }); // rescan: quét lại agent ngay (bot vừa tạo file agent)
     this.sessions = new Map(); // key -> AgentSession
     this.running = new Map();  // convId -> Set<{ stop: bool }>: một cuộc có thể có nhiều lượt chạy cùng lúc (gọi agent khác khi agent trước chưa xong)
     this._turnP = new Map();   // sessionKey -> lượt cuối đang chờ/chạy: cùng một agent thì xếp hàng, agent khác chạy ngay
@@ -125,14 +127,16 @@ export class ProjectOrchestrator {
     this.locks = new Map(); this.claimLog = new Map(); // file đang được ai sửa (rel -> người giữ), xem _claim
     if (!this.state.files) { // lần đầu: lấy file đã ghi từ nhật ký cũ
       this.state.files = {};
-      const dir = this.store.projectDir?.(this.projectPath);
+      const dir = this.store.projectDir?.(this.key);
       if (dir) for (const w of writesFromEvents(path.join(dir, 'events'))) if (fs.existsSync(w.abs)) this._trackFile(w.convId, w.agentId, w.abs, w.at);
       this.save();
     }
   }
-  get state() { return this.store.project(this.projectPath); }
+  get key() { return this._key ?? this.projectPath; }
+  get studioPath() { return this._studio ?? this.projectPath; }
+  get state() { return this.store.project(this.key); }
   agentFile(id) { return this.getScan()?.agents.find((a) => a.id === id) ?? null; }
-  save() { this.store.saveProject(this.projectPath); }
+  save() { this.store.saveProject(this.key); }
 
   // ---------- conversations
   // kind: 'qa' (Hỏi đáp: agent không tự gọi nhau) | 'meeting' (Họp: chủ trì gọi người qua HANDOFF rồi chốt biên bản)
@@ -185,21 +189,26 @@ export class ProjectOrchestrator {
   // Mức phiên Thảo luận: false = đầy đủ, true = nhẹ, 'ultra' = siêu nhẹ (không CLAUDE.md/hook/skill; đo ở spike/03: −63% token khởi động)
   _liteLevel(conv) { return conv.mode === 'discuss' ? (this.state.settings.modes.discuss.lite ?? 'ultra') : false; }
 
-  // Bối cảnh dự án cho phiên siêu nhẹ: Haiku tóm CLAUDE.md một lần, cache theo hash (như hồ sơ agent)
+  // Bối cảnh dự án cho phiên siêu nhẹ: Haiku tóm CLAUDE.md một lần, cache theo hash (như hồ sơ agent).
+  // Project được link: gồm CLAUDE.md của studio và CLAUDE.md riêng của project (nếu có)
   _brief() {
-    return (this._briefP ??= (async () => {
-      let raw; try { raw = fs.readFileSync(path.join(this.projectPath, 'CLAUDE.md'), 'utf8'); } catch { return ''; }
-      const hash = crypto.createHash('sha1').update(raw).digest('hex').slice(0, 12);
-      const cached = this.state.profiles.__project;
-      if (cached?.hash === hash) return cached.text;
-      let text = '';
-      try {
-        text = (await oneShot(`Tóm tắt file CLAUDE.md dưới đây thành bối cảnh dự án cho một AI agent: tối đa 120 từ, tiếng Việt, chỉ giữ điều bất biến (dự án là gì, công nghệ, quy trình/quy tắc phối hợp bắt buộc). Chỉ trả về đoạn tóm tắt.\n\n${raw.slice(0, 12000)}`, { cwd: this.projectPath })).text;
-      } catch { /* dùng bản cắt bên dưới */ }
-      text ||= raw.slice(0, 800);
-      this.state.profiles.__project = { hash, text, at: Date.now() }; this.save();
-      return text;
-    })().finally(() => { this._briefP = null; }));
+    return (this._briefP ??= Promise.all([
+      this._briefOf(this.studioPath, '__project'),
+      this.memDir ? this._briefOf(this.projectPath, '__project:' + splitKey(this.key).id) : '',
+    ]).then(([studio, own]) => (own ? `${studio}\n\nRiêng project ${path.basename(this.projectPath)}: ${own}` : studio)).finally(() => { this._briefP = null; }));
+  }
+  async _briefOf(dir, cacheKey) {
+    let raw; try { raw = fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8'); } catch { return ''; }
+    const hash = crypto.createHash('sha1').update(raw).digest('hex').slice(0, 12);
+    const cached = this.state.profiles[cacheKey];
+    if (cached?.hash === hash) return cached.text;
+    let text = '';
+    try {
+      text = (await oneShot(`Tóm tắt file CLAUDE.md dưới đây thành bối cảnh dự án cho một AI agent: tối đa 120 từ, tiếng Việt, chỉ giữ điều bất biến (dự án là gì, công nghệ, quy trình/quy tắc phối hợp bắt buộc). Chỉ trả về đoạn tóm tắt.\n\n${raw.slice(0, 12000)}`, { cwd: this.projectPath })).text;
+    } catch { /* dùng bản cắt bên dưới */ }
+    text ||= raw.slice(0, 800);
+    this.state.profiles[cacheKey] = { hash, text, at: Date.now() }; this.save();
+    return text;
   }
 
   // ---------- sessions
@@ -207,6 +216,7 @@ export class ProjectOrchestrator {
     const key = `${conv.id}:${agentId}:${conv.mode}`;
     let s = this.sessions.get(key);
     if (s) return s;
+    if (this.disposed) throw new Error('Project đã bị xoá');
     const saved = this.state.sessions[key];
     const file = this.agentFile(agentId);
     const lite = this._liteLevel(conv);
@@ -216,14 +226,19 @@ export class ProjectOrchestrator {
       const condensed = this.state.settings.modes.discuss.condensed && prof?.hash === file.hash ? prof.text : null;
       agentDef = { description: file.description || agentId, prompt: condensed || file.body };
     }
+    // project được link: phiên siêu nhẹ không nạp settings nên nhét sẵn MEMORY.md; phiên khác lấy cấu hình từ folder studio
+    const linked = this.memDir && agentId !== MANAGER_ID;
+    const mem = linked && lite === 'ultra' ? readMemory(agentMemoryDir(this.memDir, agentId)) : '';
+    const append = lite !== 'ultra' ? null : [brief && `Bối cảnh dự án (tóm tắt CLAUDE.md, đọc file gốc khi cần): ${brief}`, mem && `Bộ nhớ của bạn về project này:\n${mem}`].filter(Boolean).join('\n\n') || null;
     s = new AgentSession({
+      studio: linked && lite !== 'ultra' ? studioSession({ studio: this.studioPath, memDir: this.memDir, agentId, agents: this.getScan()?.agents ?? [], canWrite: conv.mode === 'work', own: this.own?.() ? { root: this.projectPath, cwd: this._root(conv) } : null }) : null,
       key, projectPath: this._root(conv), claim: (abs) => this._claim(key, conv, agentId, abs), agentId, agentScope: file?.scope, agentExists: !!file,
-      mode: conv.mode, lite, agentDef, workSession: conv.mode === 'work' ? (this.state.settings.modes.work.session ?? 'noConnectors') : null, append: lite === 'ultra' && brief ? `Bối cảnh dự án (tóm tắt CLAUDE.md, đọc file gốc khi cần): ${brief}` : null,
+      mode: conv.mode, lite, agentDef, workSession: conv.mode === 'work' ? (this.state.settings.modes.work.session ?? 'noConnectors') : null, append,
       sdkOptions: agentId === MANAGER_ID ? () => ({ settingSources: [], tools: [], skills: [], strictMcpConfig: true, mcpServers: { studio: managerServer(this) }, allowedTools: ['mcp__studio'], systemPrompt: MANAGER_PROMPT }) : null,
       strict: !!this.state.settings.strictApproval, auto: this.state.settings.autoApprove ?? 'off', resumeId: saved?.sessionId, model: eff.model, effort: eff.effort,
     });
     const tag = { convId: conv.id, agentId, sessionKey: key };
-    const log = (type, data) => this.store.logEvent(this.projectPath, { type, ...tag, data });
+    const log = (type, data) => this.store.logEvent(this.key, { type, ...tag, data });
     s.on('status', (d) => this.emit('agent.status', { ...tag, ...d }));
     s.on('delta', (text) => this.emit('message.delta', { ...tag, text }));
     s.on('activity', (d) => { this.emit('agent.activity', { ...tag, ...d, ts: Date.now() }); log('activity', d); });
@@ -300,7 +315,7 @@ export class ProjectOrchestrator {
 
   _sys(convId, text, extra = {}) {
     const msg = { id: uid(), role: 'system', text, ts: Date.now(), ...extra };
-    this.store.appendMessage(this.projectPath, convId, msg);
+    this.store.appendMessage(this.key, convId, msg);
     this.emit('message.new', { convId, message: msg });
     return msg;
   }
@@ -310,7 +325,7 @@ export class ProjectOrchestrator {
     const conv = this.state.conversations[convId]; if (!conv) throw new Error('Không thấy cuộc trò chuyện');
     const refs = this._resolveRefs(text, turn, conv, pickFirst(text, conv));
     const userMsg = { id: uid(), role: 'user', text, ts: Date.now(), turn, ...(refs.length ? { refs } : {}) };
-    this.store.appendMessage(this.projectPath, convId, userMsg);
+    this.store.appendMessage(this.key, convId, userMsg);
     this.emit('message.new', { convId, message: userMsg });
     conv.updatedAt = userMsg.ts; this.save(); this.emit('conv.updated', conv); // gợi ý # xếp cuộc vừa trao đổi lên trước
     const missing = parseRefs(text).filter((t) => !refs.some((r) => r.title === t));
@@ -350,12 +365,13 @@ export class ProjectOrchestrator {
         const prev = this._turnP.get(key); let done; const mine = new Promise((r) => { done = r; });
         const tail = (prev ?? Promise.resolve()).then(() => mine);
         this._turnP.set(key, tail);
-        if (prev) { this._sys(convId, `@${agentId} đang trả lời tin trước, tin này sẽ tới lượt ngay sau.`); await prev; history = this.store.messages(this.projectPath, convId); }
+        if (prev) { this._sys(convId, `@${agentId} đang trả lời tin trước, tin này sẽ tới lượt ngay sau.`); await prev; history = this.store.messages(this.key, convId); }
         try { return await runTurn(agentId, history, useTurn, note); }
         finally { done(); if (this._turnP.get(key) === tail) this._turnP.delete(key); }
       };
       const runTurn = async (agentId, history, useTurn, note) => {
         if (ctl.stop) return null;
+        if (this.memDir && ![CLAUDE_ID, MANAGER_ID].includes(agentId) && !this.agentFile(agentId)) { this._sys(convId, `Không tìm thấy @${agentId}: agent đã bị xoá, hoặc là agent riêng của project mà "Dùng thêm .claude của project" đang tắt.`, { kind: 'error' }); return null; }
         const eff = this.effective(conv, agentId, useTurn ? turn : {});
         const needBrief = agentId !== MANAGER_ID && this._liteLevel(conv) === 'ultra' && !this.sessions.has(`${conv.id}:${agentId}:${conv.mode}`);
         const s = this._session(conv, agentId, eff, needBrief ? await this._brief() : null);
@@ -363,7 +379,7 @@ export class ProjectOrchestrator {
         const { text: prompt, seenUpTo } = this._prompt(conv, agentId, history, s, useTurn && detail, note);
         let reply; const t0 = Date.now() - 2000; // trừ hao độ phân giải mtime
         try { reply = await s.send(prompt); } catch (e) { this._sys(convId, `@${agentId} gặp lỗi: ${e.message}`, { kind: 'error' }); return null; }
-        finally { this._release(s.key); }
+        finally { this._release(s.key); if (this.memDir) sweepEmptyMemory(this._root(conv)); }
         // file đổi trong lượt: bỏ file mà agent khác đã nhận sửa trong cùng khoảng thời gian
         // shortcut: file tạo bằng Bash khi 2 agent chạy song song vẫn có thể gán nhầm; bạn tự sửa file giữa lượt cũng bị tính vào
         if (conv.mode === 'work') {
@@ -385,7 +401,7 @@ export class ProjectOrchestrator {
         const msg = { id: uid(), role: 'agent', agentId, text: reply.text, ts: Date.now(), model: mainModel ?? s.model, requestedModel: eff.model, effort: eff.effort, modelSource: eff.modelSource, effortSource: eff.effortSource, cost: reply.result?.cost ?? null, context: reply.result?.context ?? null,
           usage: u ? { in: u.input_tokens ?? 0, cacheRead: u.cache_read_input_tokens ?? 0, cacheWrite: u.cache_creation_input_tokens ?? 0, out: u.output_tokens ?? 0 } : null,
           handoff: handoff?.to.length ? handoff : null };
-        this.store.appendMessage(this.projectPath, convId, msg);
+        this.store.appendMessage(this.key, convId, msg);
         this.emit('message.new', { convId, message: msg });
         spoken.push(agentId);
         const minutes = parseMinutes(reply.text, this._agentIds());
@@ -400,13 +416,13 @@ export class ProjectOrchestrator {
           let replies = [];
           if (parallel && round.length > 1) {
             // song song: mọi agent trong vòng cùng thấy ngữ cảnh tại thời điểm bắt đầu vòng
-            const history = this.store.messages(this.projectPath, convId);
+            const history = this.store.messages(this.key, convId);
             replies = await Promise.all(round.map((a) => runOne(a, history, firstRound, note)));
           } else {
             // lần lượt: người sau thấy câu trả lời của người trước
             for (const a of round) {
               if (ctl.stop) break;
-              replies.push(await runOne(a, this.store.messages(this.projectPath, convId), firstRound, note));
+              replies.push(await runOne(a, this.store.messages(this.key, convId), firstRound, note));
             }
           }
           firstRound = false;
@@ -478,7 +494,7 @@ export class ProjectOrchestrator {
       return false;
     }
     try {
-      const dir = path.join(this.store.projectDir?.(this.projectPath) ?? path.join(this.store.dir, 'wt'), 'worktrees', conv.id);
+      const dir = path.join(this.store.projectDir?.(this.key) ?? path.join(this.store.dir, 'wt'), 'worktrees', conv.id);
       conv.worktree = { ...createWorktree(this.projectPath, dir), changed: 0, createdAt: Date.now() };
     } catch (e) { this._sys(conv.id, `Không tạo được bản sao riêng (${e.message}): cuộc này chạy chung project, có khoá file.`, { kind: 'error' }); return false; }
     this._resetWork(conv);
@@ -540,7 +556,7 @@ export class ProjectOrchestrator {
   // Tóm tắt bằng Haiku, cache tới tin cuối cùng; có tin mới thì tóm lại
   memory(convId) {
     const c = this.state.conversations[convId]; if (!c) throw new Error('Không thấy cuộc trò chuyện');
-    const msgs = this.store.messages(this.projectPath, convId).filter((m) => m.role !== 'system');
+    const msgs = this.store.messages(this.key, convId).filter((m) => m.role !== 'system');
     const upto = msgs.at(-1)?.id ?? null;
     const cached = this.state.memories[convId];
     if (cached?.upto === upto) return Promise.resolve(cached);
@@ -592,7 +608,10 @@ export class ProjectOrchestrator {
   deptOf(a) { return this.state.agents[a.id]?.dept ?? a.group ?? 'Chưa phân nhóm'; }
   deptMembers(name) { return (this.getScan()?.agents ?? []).filter((a) => !a.error && !this.state.agents[a.id]?.hidden && this.deptOf(a) === name).map((a) => a.id); }
   deptNames() { return [...new Set([...Object.keys(this.state.depts), ...(this.getScan()?.agents ?? []).map((a) => this.deptOf(a))])]; }
-  _deptsChanged() { this.save(); this.emit('depts.updated', this.state.depts); }
+  _deptsChanged() { this.save(); this.emit('depts.updated', this.deptsView()); }
+  // Phòng dùng chung cả studio, cuộc nhắn tin của phòng riêng từng project: tìm theo id phòng (convId: dữ liệu cũ)
+  _deptConv(meta) { return meta ? this.state.conversations[meta.convId] ?? Object.values(this.state.conversations).find((c) => meta.id && c.deptId === meta.id) ?? null : null; }
+  deptsView() { return Object.fromEntries(Object.entries(this.state.depts).map(([n, m]) => [n, { ...m, convId: this._deptConv(m)?.id ?? null }])); }
   _deptName(name) { const n = String(name ?? '').trim().slice(0, 40); if (!n) throw new Error('Tên phòng ban không được trống'); return n; }
   createDept({ name, icon = '🏢' }) {
     name = this._deptName(name);
@@ -633,7 +652,7 @@ export class ProjectOrchestrator {
       if (hg.includes(name)) { this.state.settings.hiddenGroups = hg.map((g) => (g === name ? newName : g)); this.emit('project.settings', this.state.settings); }
     }
     this.state.depts[newName] = meta; this._deptsChanged();
-    const c = this.state.conversations[meta.convId]; if (c) this.updateConversation(c.id, { title: `${meta.icon} Phòng ${newName}` });
+    const c = this._deptConv(meta); if (c) this.updateConversation(c.id, { title: `${meta.icon} Phòng ${newName}` });
     return { name: newName, ...meta };
   }
   // Xoá phòng: thành viên về phòng theo roster; cuộc nhắn tin của phòng giữ lại như cuộc nhóm thường
@@ -649,13 +668,13 @@ export class ProjectOrchestrator {
     const members = this.deptMembers(name);
     if (!members.length) throw new Error(`Phòng ${name} chưa có ai`);
     const meta = this.state.depts[name] ??= { icon: '🏢', createdAt: Date.now() };
-    if (this.state.conversations[meta.convId]) return this._syncDeptConv(name);
+    if (this._deptConv(meta)) return this._syncDeptConv(name);
     const conv = this.createConversation({ title: `${meta.icon} Phòng ${name}`, agents: members });
-    meta.convId = conv.id; this._deptsChanged();
+    conv.deptId = meta.id ??= uid(); this._deptsChanged();
     return conv;
   }
   _syncDeptConv(name) {
-    const c = this.state.conversations[this.state.depts[name]?.convId]; if (!c) return null;
+    const c = this._deptConv(this.state.depts[name]); if (!c) return null;
     const members = this.deptMembers(name);
     return members.length && members.join() !== c.agents.join() ? this.updateConversation(c.id, { agents: members }) : c;
   }
@@ -720,7 +739,7 @@ export class ProjectOrchestrator {
       if (!conv.agents.includes(agentId)) continue;
       affected.push(conv.title);
       this.updateConversation(conv.id, { agents: conv.agents.filter((a) => a !== agentId) });
-      this._sys(conv.id, `@${agentId} đã bị xoá khỏi project và được gỡ khỏi cuộc trò chuyện này.`);
+      this._sys(conv.id, `@${agentId} đã bị xoá khỏi studio và được gỡ khỏi cuộc trò chuyện này.`);
     }
     this.save();
     return affected;
@@ -738,6 +757,12 @@ export class ProjectOrchestrator {
     return this.sessionsView();
   }
 
+  // Đổi nguồn cấu hình: mọi phiên phải mở lại; chat và bộ nhớ giữ nguyên
+  resetAllSessions() {
+    if (this.running.size) throw new Error('Có agent đang trả lời: đợi xong hoặc bấm Dừng rồi đổi');
+    for (const k of new Set([...Object.keys(this.state.sessions), ...this.sessions.keys()])) this.resetSession(k);
+    this.emit('sessions.updated', this.sessionsView());
+  }
   decide(approvalId, decision) { for (const s of this.sessions.values()) s.decide(approvalId, decision); }
   pendingApprovals() {
     const out = [];
@@ -748,4 +773,12 @@ export class ProjectOrchestrator {
   setStrict(v) { for (const s of this.sessions.values()) s.strict = v; }
   setAuto(v) { for (const s of this.sessions.values()) s.auto = v; }
   closeAll() { for (const s of this.sessions.values()) s.close(); this.sessions.clear(); }
+  // Project bị xoá: dừng mọi lượt, ngắt khỏi kho dữ liệu và UI để lượt đang dở không ghi lại dữ liệu vừa xoá
+  dispose() {
+    const last = { ...this.state };
+    this.disposed = true; this.emit = () => {};
+    this.store = { dir: this.store.dir, project: () => last, saveProject() {}, appendMessage() {}, messages: () => [], logEvent() {} };
+    for (const runs of this.running.values()) for (const ctl of runs) ctl.stop = true;
+    this.closeAll();
+  }
 }

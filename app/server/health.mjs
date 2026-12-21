@@ -35,7 +35,7 @@ export async function fullHealth(projectPath) {
   if (probe.accountError) issues.push({ level: 'error', text: 'Không lấy được tài khoản Claude: ' + probe.accountError, fix: 'Chạy `claude` trong Terminal và /login' });
   if (probe.account && !probe.account.subscriptionType) issues.push({ level: 'warn', text: 'Không phải phiên gói Claude (không có % hạn mức 5 giờ/tuần).' });
   for (const s of mcp) if (s.status !== 'connected') issues.push({ level: s.status === 'failed' ? 'error' : 'warn', text: `MCP "${s.name}": ${s.status}${s.error ? ' — ' + s.error : ''}` });
-  if (base.hasBashAllow) issues.push({ level: 'info', text: 'Project cho phép sẵn một số lệnh Bash: chúng chạy không qua Hộp duyệt (bật "Duyệt nghiêm ngặt" nếu muốn duyệt hết).' });
+  if (base.hasBashAllow) issues.push({ level: 'info', text: 'Studio cho phép sẵn một số lệnh Bash: chúng chạy không qua Hộp duyệt (bật "Duyệt nghiêm ngặt" nếu muốn duyệt hết).' });
   return {
     ...base, mcp, issues,
     account: probe.account ?? null,

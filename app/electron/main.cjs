@@ -59,6 +59,11 @@ ipcMain.handle('studio:pickFolder', async (e) => {
   const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), { properties: ['openDirectory'] });
   return r.canceled ? null : r.filePaths[0];
 });
+// Chọn vị trí + tên cho project mới; server mới là nơi tạo folder
+ipcMain.handle('studio:newFolder', async (e) => {
+  const r = await dialog.showSaveDialog(BrowserWindow.fromWebContents(e.sender), { title: 'Tạo project mới', buttonLabel: 'Tạo project', nameFieldLabel: 'Tên folder:', defaultPath: 'project-moi', properties: ['createDirectory'] });
+  return r.canceled ? null : r.filePath;
+});
 ipcMain.handle('studio:openProject', (_e, p) => { openProject(p); return true; });
 ipcMain.handle('studio:openPanel', (_e, { project, panel, title }) => {
   createWindow(`panel:${project}:${panel}`, { view: 'panel', project, panel }, { width: 720, height: 820, title });

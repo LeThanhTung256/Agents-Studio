@@ -162,7 +162,7 @@ function FilesPanel({ ctx, conv }) {
   const here = conv ? all.filter((f) => f.convIds.includes(conv.id)) : [];
   const [scope, setScope] = useState(here.length ? 'conv' : refs.length ? 'saved' : 'all');
   const addFromProject = async () => {
-    const picked = await studio.pickFiles(project);
+    const picked = await studio.pickFiles(p.root);
     if (picked?.length) call('fileref.add', { project, paths: picked }).catch((e) => alert(e.message));
   };
   const locks = p.locks ?? [];
