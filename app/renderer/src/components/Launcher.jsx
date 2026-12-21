@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { call, on, studio } from '../api.js';
+import logo from '../assets/logo.png';
 
 export default function Launcher() {
   const [recent, setRecent] = useState([]);
@@ -15,7 +16,7 @@ export default function Launcher() {
   return (
     <div className="launcher">
       <div className="launcher-card">
-        <div className="brand"><span className="brand-mark">✳</span><h1>AgentsStudio</h1></div>
+        <div className="brand"><img className="brand-mark" src={logo} alt="" /><h1>AgentsStudio</h1></div>
         <p className="muted">Các agent trong studio là nhân sự của bạn: hỏi nhanh, họp, giao việc và theo dõi tiến độ.</p>
         <button className="primary big" onClick={async () => open(await studio.pickFolder())}>📂 Mở folder studio…</button>
         {err && <div className="issue error" role="alert">{err}</div>}

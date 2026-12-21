@@ -48,6 +48,7 @@
     ],
     "asar": false,
     "mac": {
+      "icon": "build/icon-mac.png",
       "target": [
         "dmg",
         "zip"
@@ -57,6 +58,7 @@
       "hardenedRuntime": false
     },
     "win": {
+      "icon": "build/icon-win.png",
       "target": "nsis"
     },
     "nsis": {
