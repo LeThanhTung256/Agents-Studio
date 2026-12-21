@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { query } from '@anthropic-ai/claude-agent-sdk';
+import { claudePath } from './claude.mjs';
 
 export function channel() {
   const items = []; let wake = null; let done = false;
@@ -51,7 +52,7 @@ export function describeTool(name, input = {}) {
 // Kiểm tra project mà KHÔNG gọi model (không tốn token): tài khoản, model, MCP, agent, % gói.
 export async function probeProject(projectPath, { timeoutMs = 25000 } = {}) {
   const input = channel(); const ac = new AbortController();
-  const q = query({ prompt: input.iterable(), options: { cwd: projectPath, settingSources: ['user', 'project', 'local'], abortController: ac, persistSession: false, stderr: () => {} } });
+  const q = query({ prompt: input.iterable(), options: { pathToClaudeCodeExecutable: claudePath(), cwd: projectPath, settingSources: ['user', 'project', 'local'], abortController: ac, persistSession: false, stderr: () => {} } });
   const drain = (async () => { try { for await (const _ of q) { /* bỏ qua */ } } catch { /* abort */ } })();
   const out = {};
   const tasks = {
@@ -73,7 +74,7 @@ export async function probeProject(projectPath, { timeoutMs = 25000 } = {}) {
 // Gọi Claude một lần, không công cụ, không cấu hình project (dùng để tóm tắt profile agent).
 export async function oneShot(prompt, { model = 'haiku', cwd } = {}) {
   let text = ''; let result = null;
-  for await (const m of query({ prompt, options: { cwd, model, tools: [], settingSources: [], persistSession: false, maxTurns: 1, stderr: () => {} } })) {
+  for await (const m of query({ prompt, options: { pathToClaudeCodeExecutable: claudePath(), cwd, model, tools: [], settingSources: [], persistSession: false, maxTurns: 1, stderr: () => {} } })) {
     if (m.type === 'assistant') for (const b of m.message.content ?? []) if (b.type === 'text') text += b.text;
     if (m.type === 'result') result = m;
   }
@@ -96,7 +97,9 @@ export class AgentSession extends EventEmitter {
   _setStatus(status, activity) { this.status = status; this.emit('status', { status, activity: activity ?? null }); }
 
   start() {
-    if (this.started) return; this.started = true;
+    if (this.started) return;
+    const claude = claudePath(); // ném lỗi trước khi đánh dấu đã chạy: cài Claude Code xong là thử lại được
+    this.started = true;
     this.input = channel(); this.ac = new AbortController();
     // lite: false = đầy đủ · true = nhẹ · 'ultra' = siêu nhẹ (không nạp settings nào; agent truyền thẳng qua `agents`)
     // workSession (Làm việc): 'full' · 'noConnectors' (mặc định: tắt connector claude.ai) · 'project' (bỏ settings/plugin/MCP cấp người dùng); đo ở spike/04
@@ -105,7 +108,7 @@ export class AgentSession extends EventEmitter {
     const sources = ultra ? [] : this.lite || projectOnly ? ['project', 'local'] : ['user', 'project', 'local'];
     if ((this.lite === true || projectOnly) && this.agentScope === 'user') sources.unshift('user');
     const options = {
-      cwd: this.projectPath, settingSources: sources, abortController: this.ac,
+      pathToClaudeCodeExecutable: claude, cwd: this.projectPath, settingSources: sources, abortController: this.ac,
       includePartialMessages: true, agentProgressSummaries: true,
       canUseTool: (tool, input, opts) => this._approve(tool, input, opts),
       hooks: {

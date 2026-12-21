@@ -1,6 +1,6 @@
 # Build bản cài cho macOS (Apple Silicon + Intel) và Windows, đưa lên GitHub Releases (dạng nháp).
 # Chạy khi đẩy tag v* (vd v0.1.0, phải khớp "version" trong app/package.json).
-# Mỗi nền tảng phải build trên đúng hệ điều hành đó: Claude Agent SDK cài file chạy Claude riêng cho từng nền tảng.
+# App không kèm file chạy Claude Code (người dùng tự cài), xem app/server/claude.mjs.
 name: Release
 
 on:

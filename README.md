@@ -34,7 +34,7 @@ Download the installer for your platform from the **[latest release](https://git
 ### Requirements
 
 - A Claude subscription (Pro or Max) or a Claude API account.
-- Claude Code signed in on the same machine. Install [Claude Code](https://claude.com/claude-code), run `claude`, then run `/login`. AgentsStudio uses that sign-in; it does not ask for your credentials itself.
+- Claude Code 2.1.326 or newer, signed in on the same machine. Install [Claude Code](https://claude.com/claude-code), run `claude`, then run `/login`. AgentsStudio runs that installation and uses its sign-in (Claude Code is not bundled in the app); it does not ask for your credentials itself.
 
 ### First launch
 
