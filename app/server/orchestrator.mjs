@@ -235,7 +235,7 @@ export class ProjectOrchestrator {
       key, projectPath: this._root(conv), claim: (abs) => this._claim(key, conv, agentId, abs), agentId, agentScope: file?.scope, agentExists: !!file,
       mode: conv.mode, lite, agentDef, workSession: conv.mode === 'work' ? (this.state.settings.modes.work.session ?? 'noConnectors') : null, append,
       sdkOptions: agentId === MANAGER_ID ? () => ({ settingSources: [], tools: [], skills: [], strictMcpConfig: true, mcpServers: { studio: managerServer(this) }, allowedTools: ['mcp__studio'], systemPrompt: MANAGER_PROMPT }) : null,
-      strict: !!this.state.settings.strictApproval, auto: this.state.settings.autoApprove ?? 'off', resumeId: saved?.sessionId, model: eff.model, effort: eff.effort,
+      strict: !!this.state.settings.strictApproval, auto: this.state.settings.autoApprove ?? 'off', resumeId: saved?.sessionId, prevCost: saved?.costTotal ?? saved?.totals?.cost /* phiên lưu trước khi có costTotal */, model: eff.model, effort: eff.effort,
     });
     const tag = { convId: conv.id, agentId, sessionKey: key };
     const log = (type, data) => this.store.logEvent(this.key, { type, ...tag, data });
@@ -254,7 +254,7 @@ export class ProjectOrchestrator {
       const totals = st.totals ?? { cost: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
       totals.cost += r.cost ?? 0; totals.input += r.usage?.input_tokens ?? 0; totals.output += r.usage?.output_tokens ?? 0;
       totals.cacheRead += r.usage?.cache_read_input_tokens ?? 0; totals.cacheWrite += r.usage?.cache_creation_input_tokens ?? 0;
-      this.state.sessions[key] = { ...st, sessionId: r.sessionId ?? s.sessionId, lastActive: Date.now(), model: s.model, effort: s.effort, context: r.context, totals };
+      this.state.sessions[key] = { ...st, sessionId: r.sessionId ?? s.sessionId, lastActive: Date.now(), model: s.model, effort: s.effort, context: r.context, costTotal: r.costTotal || st.costTotal, totals };
       this.save();
       this.emit('session.usage', { ...tag, result: r, totals, context: r.context });
       log('result', r);
@@ -267,11 +267,13 @@ export class ProjectOrchestrator {
   _prompt(conv, agentId, history, session, detail = false, note = null) {
     const saved = this.state.sessions[session.key] ?? {};
     let from = saved.lastSeen ?? 0;
+    // Câu của chính agent chỉ bỏ khi phiên này đã có sẵn: phiên mới (đổi chế độ, làm mới) hoặc câu nói ở chế độ khác (phiên khác) thì phải gửi lại
+    const known = (m) => m.role === 'agent' && m.agentId === agentId && saved.lastSeen != null && (m.mode ?? conv.mode) === conv.mode;
     // Có biên bản mới hơn chỗ agent đã đọc: gửi biên bản thay cho các tin trước nó
     const mi = conv.minutes ? history.findIndex((m) => m.id === conv.minutes.msgId) : -1;
-    const useMinutes = mi >= from && conv.minutes.by !== agentId;
+    const useMinutes = mi >= from && !known(history[mi]);
     if (useMinutes) from = mi + 1;
-    let fresh = history.slice(from).filter((m) => !(m.role === 'agent' && m.agentId === agentId));
+    let fresh = history.slice(from).filter((m) => !known(m));
     // shortcut: chưa có biên bản thì bỏ tin cũ khi lịch sử dài; chốt biên bản (Họp) để agent nhận bản tóm tắt thay vào
     let skipped = 0;
     if (fresh.length > 20 || fresh.reduce((n, m) => n + (m.text?.length ?? 0), 0) > 8000) { skipped = Math.max(0, fresh.length - 12); fresh = fresh.slice(-12); }
@@ -282,8 +284,9 @@ export class ProjectOrchestrator {
     const userText = (t) => t.replace(/@f:\[([^\]\n]+)\]/g, (_, p) => `file ${p} (${path.resolve(session.projectPath, p)})`);
     const memLine = (m) => `[bộ nhớ từ cuộc trò chuyện "${m.ref.title}": dùng làm bối cảnh; cần chi tiết thì đọc các file được nêu]\n${m.text}`;
     if (conv.type === 'direct' && (agentId === CLAUDE_ID || agentId === MANAGER_ID)) {
-      const users = fresh.filter((m) => m.role === 'user' || m.kind === 'memory').map((m) => (m.kind === 'memory' ? memLine(m) : userText(m.text)));
-      return { text: `${users.join('\n\n') || '(tiếp tục)'}\n\n(${footer})`, seenUpTo: history.length };
+      const lines = fresh.filter((m) => m.role === 'user' || m.kind === 'memory' || m.agentId === agentId)
+        .map((m) => (m.kind === 'memory' ? memLine(m) : m.role === 'agent' ? `[bạn đã trả lời trước đó]\n${m.text}` : userText(m.text)));
+      return { text: `${lines.join('\n\n') || '(tiếp tục)'}\n\n(${footer})`, seenUpTo: history.length };
     }
     const lines = fresh.map((m) => (m.role === 'user' ? `Tùng (người dùng): ${userText(m.text)}` : m.role === 'agent' ? `@${m.agentId}: ${m.text}` : m.kind === 'memory' ? memLine(m) : `[hệ thống] ${m.text}`));
     if (skipped) lines.unshift(`(bỏ qua ${skipped} tin cũ hơn)`);
@@ -377,6 +380,7 @@ export class ProjectOrchestrator {
         const s = this._session(conv, agentId, eff, needBrief ? await this._brief() : null);
         await s.applyModelEffort(eff.model, eff.effort).catch((e) => this._sys(convId, `Không đổi được model/effort cho @${agentId}: ${e.message}`));
         const { text: prompt, seenUpTo } = this._prompt(conv, agentId, history, s, useTurn && detail, note);
+        const { mode } = conv; // người dùng có thể đổi chế độ khi lượt đang chạy
         let reply; const t0 = Date.now() - 2000; // trừ hao độ phân giải mtime
         try { reply = await s.send(prompt); } catch (e) { this._sys(convId, `@${agentId} gặp lỗi: ${e.message}`, { kind: 'error' }); return null; }
         finally { this._release(s.key); if (this.memDir) sweepEmptyMemory(this._root(conv)); }
@@ -391,14 +395,14 @@ export class ProjectOrchestrator {
           if (conv.worktree) { try { conv.worktree.changed = changedFiles(conv.worktree.dir, conv.worktree.base).length; this.emit('conv.updated', conv); } catch { /* bỏ qua */ } }
           this.save();
         }
-        // tin của chính agent bị lọc khi dựng ngữ cảnh, nên chỉ cần nhớ đã xem tới đâu
+        // câu của chính agent trong phiên này bị lọc khi dựng ngữ cảnh (xem _prompt), nên chỉ cần nhớ đã xem tới đâu
         this.state.sessions[s.key] = { ...(this.state.sessions[s.key] ?? {}), lastSeen: seenUpTo };
         this.save();
         const u = reply.result?.usage; // theo lượt (vòng chính), xem SDKResultSuccess.usage
         const handoff = conv.autoHandoff ? null : parseHandoff(reply.text, conv, agentId);
         // model chính = model có nhiều token ra nhất (modelUsage còn chứa lệnh phụ của Claude Code, thường là haiku)
         const mainModel = Object.entries(reply.result?.modelUsage ?? {}).sort((a, b) => (b[1].outputTokens ?? 0) - (a[1].outputTokens ?? 0))[0]?.[0];
-        const msg = { id: uid(), role: 'agent', agentId, text: reply.text, ts: Date.now(), model: mainModel ?? s.model, requestedModel: eff.model, effort: eff.effort, modelSource: eff.modelSource, effortSource: eff.effortSource, cost: reply.result?.cost ?? null, context: reply.result?.context ?? null,
+        const msg = { id: uid(), role: 'agent', agentId, mode, text: reply.text, ts: Date.now(), model: mainModel ?? s.model, requestedModel: eff.model, effort: eff.effort, modelSource: eff.modelSource, effortSource: eff.effortSource, cost: reply.result?.cost ?? null, context: reply.result?.context ?? null,
           usage: u ? { in: u.input_tokens ?? 0, cacheRead: u.cache_read_input_tokens ?? 0, cacheWrite: u.cache_creation_input_tokens ?? 0, out: u.output_tokens ?? 0 } : null,
           handoff: handoff?.to.length ? handoff : null };
         this.store.appendMessage(this.key, convId, msg);

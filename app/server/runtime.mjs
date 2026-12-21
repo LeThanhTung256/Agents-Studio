@@ -101,7 +101,7 @@ export class AgentSession extends EventEmitter {
     Object.assign(this, {
       key: o.key, projectPath: o.projectPath, agentId: o.agentId, agentScope: o.agentScope,
       agentExists: o.agentExists, mode: o.mode, lite: o.lite ?? false, strict: !!o.strict, auto: o.auto ?? 'off', claim: o.claim ?? null, agentDef: o.agentDef ?? null, append: o.append ?? null, workSession: o.workSession ?? null, sdkOptions: o.sdkOptions ?? null, studio: o.studio ?? null,
-      resumeId: o.resumeId ?? null, model: o.model ?? null, effort: o.effort ?? null,
+      resumeId: o.resumeId ?? null, prevCost: o.prevCost ?? 0, model: o.model ?? null, effort: o.effort ?? null,
     });
     this.status = 'idle'; this.sessionId = this.resumeId; this.info = null;
     this.approvals = new Map(); this.alwaysAllow = new Set(); this.approvedToolUses = new Set();
@@ -114,6 +114,7 @@ export class AgentSession extends EventEmitter {
     if (this.started) return;
     const claude = claudePath(); // ném lỗi trước khi đánh dấu đã chạy: cài Claude Code xong là thử lại được
     this.started = true;
+    if (!this.resumeId) this.prevCost = 0; // phiên mới đếm từ 0; phiên mở lại đếm tiếp từ tổng cũ (xem total_cost_usd trong SDK)
     this.input = channel(); this.ac = new AbortController();
     // lite: false = đầy đủ · true = nhẹ · 'ultra' = siêu nhẹ (không nạp settings nào; agent truyền thẳng qua `agents`)
     // workSession (Làm việc): 'full' · 'noConnectors' (mặc định: tắt connector claude.ai) · 'project' (bỏ settings/plugin/MCP cấp người dùng); đo ở spike/04
@@ -186,7 +187,7 @@ export class AgentSession extends EventEmitter {
           this.emit('rateLimit', m.rate_limit_info);
         } else if (m.type === 'result') {
           this.lastActive = Date.now();
-          const total = m.total_cost_usd ?? 0; const delta = Math.max(0, total - (this.prevCost ?? 0)); this.prevCost = total;
+          const total = m.total_cost_usd ?? 0; const delta = Math.max(0, total - this.prevCost); this.prevCost = total || this.prevCost; // lượt lỗi có thể báo 0
           const res = { subtype: m.subtype, cost: delta, costTotal: total, usage: m.usage, modelUsage: m.modelUsage, turns: m.num_turns, sessionId: m.session_id, isError: m.is_error };
           this.sessionId = m.session_id ?? this.sessionId;
           let context = null;

@@ -209,6 +209,55 @@ test('sau lượt Làm việc, file agent vừa tạo (kể cả qua Bash) vào 
   assert.equal(Object.keys(state.files).length, 1);
 });
 
+test('agent thấy lại câu của chính mình khi phiên chưa có: đổi chế độ, làm mới phiên; cùng phiên thì không gửi lặp', async () => {
+  for (const id of ['dev', 'claude']) { // @claude 1-1 dựng prompt theo nhánh riêng
+    let n = 0;
+    const { orch, prompts } = fakeOrch(['dev'], () => `TRA-LOI-${++n}.`);
+    const c = orch.createConversation({ agents: [id] });
+    const say = async (text) => { await orch.send({ convId: c.id, text }); return prompts.at(-1); };
+    await say('lên kế hoạch');
+    assert.ok(!(await say('thêm ý')).includes('TRA-LOI-')); // cùng phiên: đã có sẵn
+    orch.updateConversation(c.id, { mode: 'work' });
+    const work = await say('ok làm đi');
+    assert.ok(work.includes('TRA-LOI-1.') && work.includes('TRA-LOI-2.'));
+    assert.ok(!(await say('làm tiếp')).includes('TRA-LOI-'));
+    orch.updateConversation(c.id, { mode: 'discuss' }); // về phiên Thảo luận cũ: chỉ thiếu câu nói lúc Làm việc
+    const back = await say('kết quả sao?');
+    assert.ok(!back.includes('TRA-LOI-2.') && back.includes('TRA-LOI-3.') && back.includes('TRA-LOI-4.'));
+    orch.resetSession(`${c.id}:${id}:discuss`);
+    assert.ok((await say('nhắc lại')).includes('TRA-LOI-1.'));
+  }
+});
+
+test('biên bản do chính agent chốt: gửi lại ở phiên mới, không gửi lại trong phiên đã chốt', async () => {
+  const { orch, prompts } = fakeOrch(['dev', 'qa'], () => 'BIÊN BẢN\nQUYẾT ĐỊNH:\n- dùng SQLite');
+  const c = orch.createConversation({ agents: ['dev', 'qa'], host: 'dev' });
+  await orch.send({ convId: c.id, text: 'chốt đi' });
+  await orch.send({ convId: c.id, text: 'cảm ơn' });
+  assert.ok(!prompts.at(-1).includes('dùng SQLite'));
+  orch.updateConversation(c.id, { mode: 'work' });
+  await orch.send({ convId: c.id, text: 'làm đi' });
+  assert.ok(prompts.at(-1).includes('[biên bản do @dev chốt]') && prompts.at(-1).includes('dùng SQLite'));
+});
+
+test('chi phí: mở lại app rồi chat tiếp thì không cộng lại các lượt cũ; làm mới phiên thì đếm từ 0', async () => {
+  const { orch, state } = fakeOrch(['dev']); delete orch._session; // dùng AgentSession thật, chỉ thay luồng tin của SDK
+  const c = orch.createConversation({ agents: ['dev'], mode: 'work' }); const key = `${c.id}:dev:work`;
+  const run = async (...results) => { // mỗi lần gọi = một lần mở app
+    orch.sessions.clear(); const s = orch._session(c, 'dev', {}, null);
+    s.q = { async *[Symbol.asyncIterator]() { for (const t of results) yield { type: 'result', subtype: 'success', session_id: 's1', total_cost_usd: t }; }, getContextUsage: async () => null };
+    const costs = []; s.on('result', (r) => costs.push(+r.cost.toFixed(4))); await s._consume(); return costs;
+  };
+  assert.deepEqual(await run(0.14, 0.16), [0.14, 0.02]);
+  assert.deepEqual(await run(0.55, 0, 0.6), [0.39, 0, 0.05]); // tổng tiếp tục từ 0.16; lượt lỗi báo 0 không làm mất mốc
+  assert.equal(state.sessions[key].totals.cost.toFixed(4), '0.6000');
+  delete state.sessions[key].costTotal; // dữ liệu lưu từ bản cũ: lấy totals làm mốc
+  assert.deepEqual(await run(0.7), [0.1]);
+  orch.sessions.clear(); orch.resetSession(key);
+  assert.equal(orch._session(c, 'dev', {}, null).resumeId, null); // phiên mới: start() đặt mốc về 0
+  assert.equal(state.sessions[key].totals.cost.toFixed(4), '0.7000');
+});
+
 test('kho file: thêm (tương đối/tuyệt đối, không trùng), chặn file ngoài project, xoá; @f:[...] thành đường dẫn đầy đủ trong prompt', async () => {
   const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path');
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'studio-refs-')));
