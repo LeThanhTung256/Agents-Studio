@@ -10,6 +10,8 @@ import { removeWorktree } from './worktree.mjs';
 import { Store } from './store.mjs';
 import { scanProject, watchProject } from './scanner.mjs';
 import { staticHealth, fullHealth } from './health.mjs';
+import { loginConnector, logoutConnector } from './connectors.mjs';
+import { isTrusted, trustBlocked, trustFolder, trustRoot } from './trust.mjs';
 import { UsageMonitor } from './usage.mjs';
 import { ProjectOrchestrator } from './orchestrator.mjs';
 import { oneShot } from './runtime.mjs';
@@ -66,7 +68,7 @@ function getStudio(studio) {
   let st = studios.get(studio);
   if (!st) {
     resolveDir(studio);
-    st = { scan: scanProject(studio), health: staticHealth(studio), models: [] };
+    st = { scan: scanProject(studio), health: staticHealth(studio), models: [], logins: new Map() };
     st.rescan = () => { st.scan = scanProject(studio); for (const k of openKeys(studio)) { projects.get(k).refresh(); broadcast(k, 'project.scanned', projectView(k)); } };
     st.unwatch = watchProject(studio, st.rescan);
     studios.set(studio, st);
@@ -93,7 +95,7 @@ function getProject(p) {
       projectPath: resolveDir(entry.path), key, studioPath: studio, memDir: id ? memoryDir(studio, entry) : null,
       own: useOwn, store, usage, getScan: () => pr.scan, rescan: st.rescan,
       emit: (ev, d) => {
-        if (ev === 'agent.updated' || ev === 'project.settings') broadcastStudio(studio, ev, d); // phần chung của studio
+        if (['agent.updated', 'agent.profile', 'project.settings'].includes(ev)) broadcastStudio(studio, ev, d); // phần chung của studio
         else if (ev === 'depts.updated') for (const k of openKeys(studio)) broadcast(k, ev, projects.get(k).orch.deptsView());
         else broadcast(key, ev, d);
         if (['conv.running', 'approval.new', 'approval.resolved'].includes(ev)) projectsChanged(studio);
@@ -107,7 +109,34 @@ function getProject(p) {
 function projectView(key) {
   const { studio, st: stu, orch, scan } = projects.get(key); const st = store.project(key);
   const agents = scan.agents.map(({ body, ...a }) => ({ ...a, bodyPreview: body?.slice(0, 1200) ?? '', bodyChars: body?.length ?? 0, override: st.agents[a.id] ?? {}, profile: st.profiles[a.id]?.hash === a.hash ? st.profiles[a.id] : null }));
-  return { path: key, root: orch.projectPath, studio, name: store.studioName(studio), agents, skills: scan.skills, hasClaudeMd: stu.scan.hasClaudeMd, settings: st.settings, health: stu.health, models: stu.models, conversations: Object.values(st.conversations).sort((a, b) => b.updatedAt - a.updatedAt), sessions: orch.sessionsView(), tasks: Object.values(st.tasks), convGroups: Object.values(st.convGroups), depts: orch.deptsView(), files: Object.values(st.files ?? {}), fileRefs: st.fileRefs, locks: orch.locksView(), approvals: orch.pendingApprovals(), plan: usage.plan };
+  return { path: key, root: orch.projectPath, studio, name: store.studioName(studio), agents, skills: scan.skills, hasClaudeMd: stu.scan.hasClaudeMd, settings: st.settings, health: stu.health, models: stu.models, logins: loginsView(stu), conversations: Object.values(st.conversations).sort((a, b) => b.updatedAt - a.updatedAt), sessions: orch.sessionsView(), tasks: Object.values(st.tasks), convGroups: Object.values(st.convGroups), depts: orch.deptsView(), files: Object.values(st.files ?? {}), fileRefs: st.fileRefs, locks: orch.locksView(), approvals: orch.pendingApprovals(), plan: usage.plan };
+}
+
+// Connector đang đăng nhập: tên -> { status: 'starting' | 'waiting' | 'error', url, error }
+const loginsView = (st) => Object.fromEntries([...st.logins].map(([k, { job, ...v }]) => [k, v]));
+function setLogin(studio, name, v) {
+  const st = getStudio(studio);
+  if (v) st.logins.set(name, { ...st.logins.get(name), ...v }); else st.logins.delete(name);
+  broadcastStudio(studio, 'connectors.login', loginsView(st));
+}
+function setConnector(studio, name, status) {
+  const st = getStudio(studio);
+  st.health = { ...st.health, mcp: (st.health.mcp ?? []).map((x) => (x.name === name ? { ...x, status, error: null } : x)) };
+  broadcastStudio(studio, 'health.updated', { health: st.health, models: st.models });
+}
+// Chỉ nhận connector có trong danh sách đã kiểm tra của studio
+function knownConnector(project, name) {
+  const [, { st, studio }] = getProject(project);
+  if (!st.health.mcp?.some((x) => x.name === name)) throw new Error('Không thấy connector này. Bấm "Kiểm tra lại".');
+  return { st, studio };
+}
+
+// Folder xét trust luôn lấy từ project đang mở, không nhận đường dẫn tuỳ ý từ giao diện
+function trustInfo(project, which) {
+  const [, pr] = getProject(project); const dir = which === 'project' ? pr.orch.projectPath : pr.studio; const root = trustRoot(dir);
+  let mcp = []; try { mcp = Object.keys(JSON.parse(fs.readFileSync(path.join(dir, '.mcp.json'), 'utf8')).mcpServers ?? {}); } catch { /* không có */ }
+  const { hooks = [], allow = [] } = ownConfig(dir) ?? {};
+  return { dir, path: root, wider: root !== fs.realpathSync(dir), trusted: isTrusted(dir) === true, blocked: trustBlocked(dir), hooks, allow, mcp };
 }
 
 async function runHealth(studio) {
@@ -197,6 +226,7 @@ const methods = {
     const main = { id: null, key: s, path: s };
     for (const x of [...store.listProjects(s).filter((y) => y.id), main]) await wipeProject(x, s);
     fs.rmSync(memoryRoot(s), { recursive: true, force: true });
+    for (const l of studios.get(s)?.logins.values() ?? []) l.job?.cancel();
     studios.get(s)?.unwatch?.(); studios.delete(s);
     store.removeStudio(s);
     for (const c of clients) if (c.studios.has(s)) c.ws.send(JSON.stringify({ event: 'studio.deleted', data: { studio: s } }));
@@ -211,6 +241,29 @@ const methods = {
   },
   'project.rescan': ({ project }) => { const [pp, pr] = getProject(project); pr.st.rescan(); return projectView(pp); },
   'project.health': ({ project }) => runHealth(getProject(project)[1].studio),
+  // Trả về link đăng nhập để cửa sổ đang bấm mở trình duyệt; phần chờ chạy nền, báo qua connectors.login / health.updated
+  'connector.login': async ({ project, name }) => {
+    const { st, studio } = knownConnector(project, name);
+    st.logins.get(name)?.job?.cancel();
+    const job = loginConnector(studio, name); const mine = () => st.logins.get(name)?.job === job; // bấm lại/huỷ: lượt cũ không ghi đè
+    setLogin(studio, name, { job, status: 'starting', url: null, error: null });
+    job.done.then(() => { if (mine()) { setLogin(studio, name, null); setConnector(studio, name, 'connected'); } })
+      .catch((e) => { if (mine()) setLogin(studio, name, { job: null, status: 'error', url: null, error: e.message }); });
+    const url = await job.url.catch(() => null); // lỗi đã báo qua job.done
+    if (url && mine()) setLogin(studio, name, { status: 'waiting', url });
+    return { url: mine() ? url : null };
+  },
+  'connector.cancel': ({ project, name }) => { const { st, studio } = knownConnector(project, name); st.logins.get(name)?.job?.cancel(); setLogin(studio, name, null); return true; },
+  'connector.logout': async ({ project, name }) => { const { studio } = knownConnector(project, name); await logoutConnector(studio, name); setConnector(studio, name, 'needs-auth'); return true; },
+  'folder.trustInfo': ({ project, which }) => trustInfo(project, which),
+  'folder.trust': async ({ project, which }) => {
+    await trustFolder(trustInfo(project, which).dir);
+    for (const [s, st] of studios) if (st.health.trusted === false && isTrusted(s)) { // cùng repo git có thể có nhiều studio
+      st.health = { ...st.health, trusted: true, issues: (st.health.issues ?? []).filter((i) => i.id !== 'trust') };
+      broadcastStudio(s, 'health.updated', { health: st.health, models: st.models });
+    }
+    return trustInfo(project, which);
+  },
   'project.settings': ({ project, patch }) => {
     const [pp, pr] = getProject(project);
     const s = store.updateSettings(pp, patch);
@@ -345,5 +398,5 @@ wss.on('connection', (ws, req) => {
 
 const PORT = Number(process.env.STUDIO_PORT || 0);
 srv.listen(PORT, '127.0.0.1', () => console.log('STUDIO_READY ' + srv.address().port));
-const shutdown = () => { for (const pr of projects.values()) { pr.orch.closeAll(); pr.unwatch?.(); } for (const st of studios.values()) st.unwatch?.(); store.flush(); process.exit(0); };
+const shutdown = () => { for (const pr of projects.values()) { pr.orch.closeAll(); pr.unwatch?.(); } for (const st of studios.values()) { st.unwatch?.(); for (const l of st.logins.values()) l.job?.cancel(); } store.flush(); process.exit(0); };
 process.on('SIGTERM', shutdown); process.on('SIGINT', shutdown);

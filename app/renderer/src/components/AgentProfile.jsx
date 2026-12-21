@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { call, studio } from '../api.js';
-import { Avatar, deptNames, deptOf, ModelEffortPicker, nameOf } from './Common.jsx';
+import Icon, { Chevron } from './Icon.jsx';
+import { ask, askText, Avatar, deptNames, deptOf, isMac, ModelEffortPicker, nameOf, tell, TRASH } from './Common.jsx';
 
 const EMOJIS = ['🎬', '🧠', '🎨', '🎵', '🛠️', '🧪', '📈', '🗺️', '✍️', '🛡️', '🚀', '🎮', '🤖', '📦', '🧩', '🔊'];
 
@@ -24,10 +25,10 @@ export default function AgentProfile({ ctx, agent: a }) {
     };
     inp.click();
   };
-  const summarize = async () => { setBusy(true); try { await call('agent.summarize', { project, agentId: a.id }); } catch (e) { alert(e.message); } setBusy(false); };
+  const summarize = async () => { setBusy(true); try { await call('agent.summarize', { project, agentId: a.id }); } catch (e) { tell('Không viết được giới thiệu\n' + e.message); } setBusy(false); };
   const remove = async () => {
     const inConvs = p.conversations.filter((c) => c.agents.includes(a.id)).map((c) => '• ' + c.title);
-    const where = studio.isElectron ? 'Thùng rác của macOS (khôi phục được từ Finder)' : 'thư mục .claude/.agents-trash/ của studio';
+    const where = studio.isElectron ? `${TRASH} (khôi phục được từ ${isMac ? 'Finder' : 'đó'})` : 'thư mục .claude/.agents-trash/ của studio';
     const msg = [
       `Xoá agent @${a.id}?`,
       '',
@@ -35,13 +36,13 @@ export default function AgentProfile({ ctx, agent: a }) {
       a.scope === 'user' ? '⚠️ Đây là agent DÙNG CHUNG (~/.claude/agents): xoá sẽ ảnh hưởng MỌI studio.' : 'Claude Code (CLI) cũng sẽ không còn thấy agent này.',
       inConvs.length ? `\nAgent sẽ bị gỡ khỏi ${inConvs.length} cuộc trò chuyện:\n${inConvs.join('\n')}` : '',
     ].join('\n');
-    if (!confirm(msg)) return;
+    if (!await ask(msg, 'Xoá agent')) return;
     try {
       let alreadyRemoved = false;
       if (studio.trashItem) { await studio.trashItem(a.file); alreadyRemoved = true; }
       await call('agent.delete', { project, agentId: a.id, alreadyRemoved });
       ctx.setSel(null);
-    } catch (e) { alert('Không xoá được: ' + e.message); }
+    } catch (e) { tell('Không xoá được agent\n' + e.message); }
   };
   const fileModel = a.model === 'inherit' ? `inherit (theo studio: Thảo luận ${p.settings.modes.discuss.model ?? 'mặc định'}, Làm việc ${p.settings.modes.work.model ?? 'mặc định'})` : a.model;
 
@@ -52,30 +53,32 @@ export default function AgentProfile({ ctx, agent: a }) {
         <div className="grow">
           <input className="title-input big" defaultValue={nameOf(a)} key={a.id + (a.override?.displayName ?? '')} onBlur={(e) => upd({ displayName: e.target.value === a.id ? null : e.target.value })} />
           <div className="muted">@{a.id} · {a.group}{a.domain ? ' · ' + a.domain : ''} · {a.scope === 'user' ? 'agent dùng chung' : a.scope === 'own' ? 'agent riêng của project' : 'agent của studio'}</div>
+          <details className="avatar-edit"><summary className="small">Đổi ảnh đại diện</summary>
           <div className="avatar-tools">
             {EMOJIS.map((e) => <button key={e} className="ghost emoji" onClick={() => upd({ avatar: e })}>{e}</button>)}
             <button className="ghost" onClick={pickImage}>Tải ảnh…</button>
             {a.override?.avatar && <button className="ghost" onClick={() => upd({ avatar: null })}>Bỏ avatar</button>}
-          </div>
+          </div></details>
         </div>
         <div className="col">
-          <button className="primary" onClick={() => setModal({ type: 'newConv', agents: [a.id] })}>Nhắn riêng</button>
-          <button className="danger" onClick={remove}>Xoá agent</button>
+          <button className="primary" onClick={() => setModal({ type: 'newConv', agents: [a.id] })}><Icon name="chat" />Nhắn riêng</button>
+          <button onClick={() => setModal({ type: 'newTask', initial: { owner: a.id } })}><Icon name="task" />Giao việc</button>
           <label className="small">Phòng ban{' '}
-            <select value={deptOf(a)} onChange={(e) => { const v = e.target.value === '+' ? prompt('Tên phòng ban mới')?.trim() : e.target.value; if (v) call('dept.assign', { project, agents: [a.id], dept: v }).catch((er) => alert(er.message)); }}>
+            <select value={deptOf(a)} onChange={async (e) => { const v = e.target.value === '+' ? await askText('Tên phòng ban mới', '', 'Tạo') : e.target.value; if (v) call('dept.assign', { project, agents: [a.id], dept: v }).catch((er) => tell('Không chuyển được phòng\n' + er.message)); }}>
               {deptNames(p).map((n) => <option key={n} value={n}>{n}</option>)}<option value="+">＋ Phòng mới…</option>
             </select>
           </label>
           <label className="small"><input type="checkbox" checked={!!a.override?.hidden} onChange={(e) => upd({ hidden: e.target.checked || null })} /> Ẩn khỏi danh bạ</label>
+          <button className="ghost danger small" onClick={remove}><Icon name="trash" size={14} />Xoá agent</button>
         </div>
       </div>
 
       <div className="cards">
         <div className="card wide">
           <h4>Giới thiệu</h4>
-          {a.profile ? <div className="pre">{a.profile.text}</div> : <p>{a.description}</p>}
+          {a.profile ? <div className="pre">{a.profile.text}</div> : <div className="pre">{a.description}</div>}
           {a.whenToUse && <p className="muted small">Nên dùng khi: {a.whenToUse}</p>}
-          <button className="small" disabled={busy} onClick={summarize}>{busy ? 'Đang tóm tắt…' : a.profile ? 'Tóm tắt lại' : '✨ Để Claude viết giới thiệu (Haiku, rất ít token)'}</button>
+          <button className="small" disabled={busy} onClick={summarize}>{busy ? 'Đang tóm tắt…' : a.profile ? 'Tóm tắt lại' : 'Để Claude viết giới thiệu (Haiku, rất ít token)'}</button>
         </div>
         <div className="card">
           <h4>Model & effort</h4>
@@ -93,7 +96,7 @@ export default function AgentProfile({ ctx, agent: a }) {
           <div className="kv"><span>Cách ly</span><b>{a.isolation ?? '—'}</b></div>
         </div>
         <div className="card wide">
-          <h4 className="clickable" onClick={() => setShowBody(!showBody)}>{showBody ? '▾' : '▸'} Prompt gốc (đọc từ file)</h4>
+          <h4 className="clickable" onClick={() => setShowBody(!showBody)}><Chevron open={showBody} /> Prompt gốc (đọc từ file)</h4>
           <div className="muted small">{a.file}</div>
           {showBody && <pre className="body">{a.bodyPreview}{a.bodyPreview.length >= 1200 ? '\n…' : ''}</pre>}
         </div>

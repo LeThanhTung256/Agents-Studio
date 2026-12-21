@@ -90,7 +90,7 @@ test('.claude riêng của project: studio thắng khi trùng tên, agent riêng
   w(path.join(proj, '.claude/settings.json'), JSON.stringify({ permissions: { allow: ['Bash(rm *)'], deny: ['Read(k)'] }, hooks: { Stop: [{ hooks: [{ type: 'command', command: 'pwd; echo "$CLAUDE_PROJECT_DIR"' }] }] } }));
   const scan = mergeScan(scanProject(studio), proj); const pick = (id) => scan.agents.filter((a) => a.id === id).map((a) => [a.scope, a.description]);
   assert.deepEqual([pick('gd'), pick('lv')], [[['project', 'studio']], [['own', 'project']]]);
-  assert.deepEqual([ownConfig(proj).agents.sort(), ownConfig(proj).hooks[0].event, ownConfig(proj).allow], [['gd', 'lv'], 'Stop', []]); // chưa trust: bỏ allow
+  assert.deepEqual([ownConfig(proj).agents.sort(), ownConfig(proj).hooks[0].event, ownConfig(proj).allow], [['gd', 'lv'], 'Stop', ['Bash(rm *)']]); // vẫn liệt kê để bạn thấy; chưa trust thì phiên không nhận (kiểm bên dưới)
   const mk = (own) => studioSession({ studio, memDir: path.join(studio, '.claude/project-memory/g-1'), agentId: 'lv', agents: own ? scan.agents : scanProject(studio).agents, canWrite: true, own });
   const on = mk({ root: proj, cwd: proj }); const off = mk(null);
   assert.deepEqual([Object.keys(on.agents).filter((x) => ['gd', 'lv'].includes(x)), on.agents.lv.prompt, on.skillDirs, on.settings.permissions], [['lv'], 'Vai project', [proj], { deny: ['Read(k)'] }]);

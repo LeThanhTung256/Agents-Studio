@@ -57,6 +57,7 @@ export function useProject(projectPath) {
       on('project.settings', mine((settings) => d({ type: 'patchP', patch: { settings } }))),
       on('health.checking', mine(() => d({ type: 'healthChecking', v: true }))),
       on('health.updated', mine(({ health, models }) => { d({ type: 'healthChecking', v: false }); d({ type: 'patchP', patch: { health, models } }); })),
+      on('connectors.login', mine((logins) => d({ type: 'patchP', patch: { logins } }))),
       on('usage.plan', (plan) => d({ type: 'patchP', patch: { plan } })),
       on('conv.updated', mine((conv) => d({ type: 'conv', conv }))),
       on('conv.deleted', mine(({ id }) => d({ type: 'convDeleted', id }))),

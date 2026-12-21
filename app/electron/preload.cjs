@@ -1,11 +1,17 @@
 const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('studio', {
   isElectron: true,
+  platform: process.platform,
+  setChrome: (c) => ipcRenderer.invoke('studio:chrome', c),
+  onFullScreen: (cb) => ipcRenderer.on('studio:fullscreen', (_e, v) => cb(!!v)),
   config: () => ipcRenderer.invoke('studio:config'),
   pickFolder: () => ipcRenderer.invoke('studio:pickFolder'),
   newFolder: () => ipcRenderer.invoke('studio:newFolder'),
   openProject: (p) => ipcRenderer.invoke('studio:openProject', p),
   openPanel: (o) => ipcRenderer.invoke('studio:openPanel', o),
+  focusPanel: (o) => ipcRenderer.invoke('studio:focusPanel', o),
+  toMain: (o) => ipcRenderer.invoke('studio:toMain', o),
+  onDock: (cb) => { const f = (_e, x) => cb(x); ipcRenderer.on('studio:dock', f); return () => ipcRenderer.removeListener('studio:dock', f); },
   trashItem: (file) => ipcRenderer.invoke('studio:trashItem', file),
   openPath: (file) => ipcRenderer.invoke('studio:openPath', file),
   showItem: (file) => ipcRenderer.invoke('studio:showItem', file),

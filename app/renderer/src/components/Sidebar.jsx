@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { call } from '../api.js';
-import { Avatar, deptOf, MANAGER_ID, nameOf, TASK_VI } from './Common.jsx';
+import { act, agentScore, ago, ask, Avatar, deptOf, Empty, isMac, MANAGER_ID, MOD, Modal, ModalHead, nameOf, norm, TASK_VI, tell } from './Common.jsx';
+import Icon, { Chevron } from './Icon.jsx';
+import { TAB_MIME } from '../layout.js';
 
 // Ước tính token một lần viết giới thiệu: prompt (~4 ký tự/token, tối đa 12k ký tự) + ~350 token trả lời
 const estTokens = (a) => Math.round(Math.min(a.bodyChars ?? 4000, 12000) / 4) + 600;
 
-export default function Sidebar({ ctx, sel }) {
+export default function Sidebar({ ctx, sel, hidden, onHide }) {
   const { p, setSel, setModal, s } = ctx;
   const [tab, setTab] = useState('people');
   const [q, setQ] = useState('');
@@ -21,13 +23,23 @@ export default function Sidebar({ ctx, sel }) {
       const dept = deptOf(a);
       const hidden = a.override?.hidden || hiddenGroups.includes(dept);
       if (hidden && !showHidden) continue;
-      if (q && !(`${a.id} ${a.override?.displayName ?? ''} ${a.description}`.toLowerCase().includes(q.toLowerCase()))) continue;
+      if (q && agentScore(a, q) < 0) continue; // tìm không dấu, theo tên, vai trò, phòng
       const e = add(dept);
       if (dept === a.group) e.order = Math.min(e.order, a.groupOrder ?? 99);
       e.list.push({ ...a, hidden }); if (!hidden) e.total++;
     }
     return Object.entries(g).sort((a, b) => a[1].order - b[1].order || a[1].created - b[1].created);
   }, [p.agents, p.depts, q, showHidden, hiddenGroups]);
+  // ⌘K tìm người và cuộc trò chuyện, ⌘N cuộc mới, ⌘, cài đặt (Windows: Ctrl). Project ở nền vẫn còn đó nên chỉ project đang hiện mới nghe phím
+  const tabsRef = useRef(null); const searchRef = useRef(null);
+  useEffect(() => {
+    const k = (e) => {
+      if (!(isMac ? e.metaKey : e.ctrlKey) || e.altKey || e.shiftKey || !tabsRef.current || getComputedStyle(tabsRef.current).visibility === 'hidden' || document.querySelector('dialog[open]')) return;
+      const run = { k: () => { setTab((t) => (t === 'tasks' ? 'people' : t)); setTimeout(() => searchRef.current?.focus()); }, n: () => setModal({ type: 'newConv' }), ',': () => setModal({ type: 'settings', tab: 'models' }) }[e.key.toLowerCase()];
+      if (run) { e.preventDefault(); run(); }
+    };
+    window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k);
+  }, []);
   const [dragAgent, setDragAgent] = useState(null);
   const [dropDept, setDropDept] = useState(null);
   const [editDept, setEditDept] = useState(null); // {} = tạo mới
@@ -35,11 +47,11 @@ export default function Sidebar({ ctx, sel }) {
   const [closed, setClosed] = useState(() => { try { return new Set(JSON.parse(localStorage.getItem('studio.deptClosed') || '[]')); } catch { return new Set(); } });
   const saveClosed = (set) => { setClosed(set); try { localStorage.setItem('studio.deptClosed', JSON.stringify([...set])); } catch { /* bỏ qua */ } };
   const toggleDept = (g) => { const n = new Set(closed); n.has(g) ? n.delete(g) : n.add(g); saveClosed(n); };
-  const deptChat = (name) => call('dept.chat', { project: ctx.project, name }).then((c) => setSel({ type: 'conv', id: c.id })).catch((e) => alert(e.message));
+  const deptChat = (name) => call('dept.chat', { project: ctx.project, name }).then((c) => setSel({ type: 'conv', id: c.id })).catch((e) => tell('Không mở được phòng\n' + e.message));
   const dropTo = (name) => ({
     onDragOver: (e) => { if (!dragAgent) return; e.preventDefault(); if (dropDept !== name) setDropDept(name); },
     onDragLeave: (e) => { if (!e.currentTarget.contains(e.relatedTarget)) setDropDept(null); },
-    onDrop: (e) => { e.preventDefault(); setDropDept(null); if (dragAgent && name !== dragAgent.dept) call('dept.assign', { project: ctx.project, agents: [dragAgent.id], dept: name }).catch((er) => alert(er.message)); setDragAgent(null); },
+    onDrop: (e) => { e.preventDefault(); setDropDept(null); if (dragAgent && name !== dragAgent.dept) call('dept.assign', { project: ctx.project, agents: [dragAgent.id], dept: name }).catch((er) => tell('Không chuyển được phòng\n' + er.message)); setDragAgent(null); },
   });
 
   const busy = (convId) => s.running[convId];
@@ -50,79 +62,106 @@ export default function Sidebar({ ctx, sel }) {
     return m;
   }, [s.statuses]);
   const openByOwner = useMemo(() => { const m = {}; for (const t of p.tasks ?? []) if (t.status !== 'done') m[t.owner] = (m[t.owner] ?? 0) + 1; return m; }, [p.tasks]);
+  // tìm: tên khớp thì lên trước; người chỉ khớp ở phần mô tả thì nhường chỗ cho cuộc trò chuyện
+  const words = norm(q).trim().split(/\s+/);
+  const hits = q.trim() ? p.conversations.filter((c) => { const t = norm(c.title); return words.every((w) => t.includes(w)); }).sort((a, b) => b.updatedAt - a.updatedAt) : [];
+  const people = q.trim() ? groups.flatMap(([, g]) => g.list).sort((a, b) => agentScore(a, q) - agentScore(b, q)) : [];
+  const convFirst = hits.length > 0 && !(people[0] && agentScore(people[0], q) < 3);
+  const hitList = hits.length > 0 && (
+    <div className="group"><div className="group-title">Cuộc trò chuyện <span className="muted">· {hits.length}</span></div>
+      {hits.slice(0, 30).map((c) => (
+        <div key={c.id} className={'row' + (sel?.type === 'conv' && sel.id === c.id ? ' sel' : '')} {...act(() => setSel({ type: 'conv', id: c.id }))} draggable onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData(TAB_MIME, 'conv:' + c.id); }}>
+          <div className="stack">{c.agents.slice(0, 3).map((a) => <Avatar key={a} agent={ctx.agentMap[a]} id={a} size={22} />)}</div>
+          <div className="row-text"><div className="row-title">{c.title}</div><div className="row-sub">{c.taskId ? 'Việc' : c.kind === 'meeting' ? 'Họp' : c.type === 'group' ? 'Nhóm' : 'Riêng'} · {ago(c.updatedAt)}</div></div>
+        </div>))}
+    </div>);
+  const search = (
+    <label className="search grow"><Icon name="search" /><input ref={searchRef} type="search" aria-label="Tìm người, cuộc trò chuyện" placeholder={tab === 'convs' ? 'Tìm cuộc trò chuyện' : 'Tìm người, cuộc trò chuyện'} value={q} onChange={(e) => setQ(e.target.value)}
+      onKeyDown={(e) => { if (e.key !== 'Enter' || e.nativeEvent.isComposing) return; if (hits[0] && (convFirst || tab === 'convs')) setSel({ type: 'conv', id: hits[0].id }); else if (people[0] && tab === 'people') setSel({ type: 'agent', id: people[0].id }); }} />{!q && <kbd>{MOD}K</kbd>}</label>);
   const convs = p.conversations.filter((c) => !c.taskId); // cuộc trò chuyện của task nằm ở tab Việc
   const tasks = p.tasks ?? [];
   const openTasks = tasks.filter((t) => t.status !== 'done').length;
   return (
-    <aside className="sidebar">
-      <div className="tabs">
-        <button className={tab === 'people' ? 'on' : ''} onClick={() => setTab('people')}>Nhân sự ({p.agents.length})</button>
-        <button className={tab === 'convs' ? 'on' : ''} onClick={() => setTab('convs')}>Trò chuyện ({convs.length})</button>
-        <button className={tab === 'tasks' ? 'on' : ''} onClick={() => setTab('tasks')} title="Việc chưa xong">Việc ({openTasks})</button>
+    <aside className="sidebar" hidden={hidden}>
+      <div className="tabs" ref={tabsRef}>
+        <button className={tab === 'people' ? 'on' : ''} onClick={() => setTab('people')}>Nhân sự</button>
+        <button className={tab === 'convs' ? 'on' : ''} onClick={() => setTab('convs')}>Trò chuyện</button>
+        <button className={tab === 'tasks' ? 'on' : ''} onClick={() => setTab('tasks')} title={`${openTasks} việc chưa xong`}>Việc{openTasks > 0 && <span className="count">{openTasks}</span>}</button>
+        <button className="ghost icon-btn collapse" title={`Thu gọn cột trái (${MOD}B)`} aria-label="Thu gọn cột trái" onClick={onHide}><Icon name="panel" className="left" /></button>
       </div>
       {tab === 'people' && (
         <>
           <div className="side-tools">
-            <input placeholder="Tìm agent…" value={q} onChange={(e) => setQ(e.target.value)} />
             <div className="row-btns">
-              <button className="small grow" onClick={() => openManager(ctx)} title="Nhắn bot để xếp phòng ban, tạo nhóm, cuộc trò chuyện, phòng họp bằng lời">🤖 Bot quản lý</button>
-              <button className="small" onClick={() => setEditDept({})}>＋ Phòng ban</button>
-              <button className="small ghost" title={closed.size ? 'Mở tất cả phòng' : 'Thu gọn tất cả phòng'} aria-label={closed.size ? 'Mở tất cả phòng' : 'Thu gọn tất cả phòng'} onClick={() => saveClosed(closed.size ? new Set() : new Set(groups.map(([g]) => g)))}>{closed.size ? '⊞' : '⊟'}</button>
+              {search}
+              <Menu label="Tuỳ chọn danh bạ">
+                <button onClick={() => setEditDept({})}><Icon name="plus" />Thêm phòng ban…</button>
+                <button onClick={() => saveClosed(closed.size ? new Set() : new Set(groups.map(([g]) => g)))}><Icon name="chevron" />{closed.size ? 'Mở tất cả phòng' : 'Thu gọn tất cả phòng'}</button>
+                <button onClick={() => summarize(ctx, true)} disabled={s.summary?.running || !missingProfiles(p).length} title="Claude (Haiku) viết hồ sơ ngắn cho agent chưa có giới thiệu, hoặc file agent đã đổi"><Icon name="sparkle" />Viết giới thiệu {missingProfiles(p).length ? `(${missingProfiles(p).length} người thiếu)` : '(đã đủ)'}</button>
+                <button onClick={() => summarize(ctx, false)} disabled={s.summary?.running}><Icon name="refresh" />Viết lại mọi giới thiệu</button>
+                <button role="menuitemcheckbox" aria-checked={showHidden} onClick={() => setShowHidden(!showHidden)}><Icon name={showHidden ? 'check' : 'users'} />{showHidden ? 'Đang hiện người đã ẩn' : 'Hiện người đã ẩn'}</button>
+              </Menu>
             </div>
-            <SummaryAll ctx={ctx} />
-            <label className="small"><input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} /> hiện agent đã ẩn</label>
+            <SummaryJob ctx={ctx} />
+            <button className="ghost manager-btn" onClick={() => openManager(ctx)} title="Xếp phòng ban, tạo nhóm, cuộc trò chuyện, phòng họp bằng lời"><Icon name="bot" />Nhờ Bot quản lý sắp xếp</button>
           </div>
           <div className="scroll">
+            {convFirst && hitList}
+            {q.trim() && !hits.length && !people.length && <Empty icon="search" title="Không tìm thấy">Thử tên người, vai trò, phòng ban hoặc tên cuộc trò chuyện.</Empty>}
             {groups.map(([g, { list, icon, total }]) => {
               const convId = p.depts?.[g]?.convId;
               const open = !!q || !closed.has(g); // đang tìm thì mở hết để thấy kết quả
               return (
                 <div key={g} className={'group' + (dropDept === g ? ' drop' : '')} {...dropTo(g)}>
                   <div className="group-head" role="button" tabIndex={0} aria-expanded={open} onClick={() => toggleDept(g)} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), toggleDept(g))}>
-                    <svg className={'chev' + (open ? '' : ' closed')} viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                    <Chevron open={open} />
                     <span className="group-icon">{icon}</span><b className="grow">{g}</b><span className="muted small">{list.length}</span>
-                    <button className="ghost small" title="Đổi tên, biểu tượng" aria-label={`Sửa phòng ${g}`} onClick={(e) => { e.stopPropagation(); setEditDept({ name: g, icon }); }}>✎</button>
+                    <button className="ghost small" title="Đổi tên, biểu tượng" aria-label={`Sửa phòng ${g}`} onClick={(e) => { e.stopPropagation(); setEditDept({ name: g, icon }); }}><Icon name="edit" size={13} /></button>
                   </div>
                   {open && total > 0 && (
-                    <div className={'row dept-chat' + (sel?.type === 'conv' && sel.id === convId ? ' sel' : '')} onClick={() => deptChat(g)} title="Tin không tag ai sẽ đến trưởng phòng; @all để hỏi cả phòng">
-                      <span className="dept-chat-icon">💬</span>
-                      <div className="row-text"><div className="row-title">Nhắn tin cả phòng</div><div className="row-sub">{total} người{s.running[convId] ? ' · đang trả lời' : ''}</div></div>
+                    <div className={'row dept-chat' + (sel?.type === 'conv' && sel.id === convId ? ' sel' : '')} {...act(() => deptChat(g))} title="Tin không tag ai sẽ đến trưởng phòng; @all để hỏi cả phòng">
+                      <span className="dept-chat-icon"><Icon name="chat" size={14} /></span>
+                      <div className="row-text"><div className="row-title">Nhắn cả phòng</div></div>
                       {s.running[convId] && <span className="dot live" />}
                     </div>
                   )}
                   {open && !list.length && <div className="muted small group-empty">Kéo agent vào đây</div>}
                   {open && list.map((a) => (
-                    <div key={a.id} className={'row' + (sel?.type === 'agent' && sel.id === a.id ? ' sel' : '') + (a.hidden ? ' dim' : '') + (dragAgent?.id === a.id ? ' dragging' : '')} onClick={() => setSel({ type: 'agent', id: a.id })}
-                      draggable onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; setDragAgent({ id: a.id, dept: g }); }} onDragEnd={() => { setDragAgent(null); setDropDept(null); }}>
+                    <div key={a.id} className={'row' + (sel?.type === 'agent' && sel.id === a.id ? ' sel' : '') + (a.hidden ? ' dim' : '') + (dragAgent?.id === a.id ? ' dragging' : '')} {...act(() => setSel({ type: 'agent', id: a.id }))}
+                      draggable onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData(TAB_MIME, 'agent:' + a.id); setDragAgent({ id: a.id, dept: g }); }} onDragEnd={() => { setDragAgent(null); setDropDept(null); }}>
                       <span className="mention-av"><Avatar agent={a} size={28} />{agentState[a.id] && <span className={'busy ' + agentState[a.id]} title={agentState[a.id] === 'waiting' ? 'Đang chờ bạn duyệt' : 'Đang làm'} />}</span>
                       <div className="row-text"><div className="row-title">{nameOf(a)}</div><div className="row-sub">{a.domain || a.description}</div></div>
                       {openByOwner[a.id] > 0 && <span className="chip tiny" title="Việc chưa xong">{openByOwner[a.id]} việc</span>}
-                      {a.model !== 'inherit' && <span className="chip tiny">{a.model}</span>}
+                      {a.model !== 'inherit' && <span className="model-tag" title="Model ghi trong file agent">{a.model}</span>}
                     </div>
                   ))}
                 </div>
               );
             })}
-            <div className="muted small pad">Kéo agent sang phòng khác để chuyển phòng.</div>
+            {!convFirst && hitList}
+            {!q && <div className="muted small pad">Kéo agent sang phòng khác để chuyển phòng.</div>}
           </div>
           {editDept && <GroupEditor group={editDept} title={editDept.name ? 'Sửa phòng ban' : 'Phòng ban mới'} placeholder="Tên phòng (vd: Gameplay)" onClose={() => setEditDept(null)}
             save={(name, icon) => (editDept.name ? call('dept.update', { project: ctx.project, name: editDept.name, patch: { name, icon } }) : call('dept.create', { project: ctx.project, name, icon }))}
             remove={editDept.name && p.depts?.[editDept.name] ? { msg: `Xoá phòng "${editDept.name}"? Thành viên về phòng mặc định theo roster.`, run: () => call('dept.delete', { project: ctx.project, name: editDept.name }) } : null} />}
         </>
       )}
-      {tab === 'convs' && <Conversations ctx={ctx} sel={sel} convs={convs} />}
+      {tab === 'convs' && <div className="side-tools">{search}</div>}
+      {tab === 'convs' && q.trim() && <div className="scroll">{hitList || <Empty icon="search" title="Không tìm thấy">Không có cuộc trò chuyện nào tên như vậy.</Empty>}</div>}
+      {tab === 'convs' && !q.trim() && <Conversations ctx={ctx} sel={sel} convs={convs} />}
       {tab === 'tasks' && (
         <>
-          <div className="side-tools"><button className="primary" onClick={() => setModal({ type: 'newTask' })}>＋ Giao việc</button></div>
+          <div className="side-tools"><button className="primary" onClick={() => setModal({ type: 'newTask' })}><Icon name="plus" />Giao việc</button></div>
           <div className="scroll">
-            {!tasks.length && <div className="muted pad">Chưa có việc. Giao ở đây, từ biên bản họp, hoặc nút "Giao việc" dưới đề xuất HANDOFF.</div>}
+            {!tasks.length && <Empty icon="task" title="Chưa có việc nào">Giao việc ở nút phía trên, từ biên bản họp, hoặc ngay dưới câu trả lời của một agent.</Empty>}
             {Object.keys(TASK_VI).map((st) => {
               const list = tasks.filter((t) => t.status === st);
               return list.length > 0 && (
                 <div key={st} className="group">
                   <div className="group-title">{TASK_VI[st]} <span className="muted">· {list.length}</span></div>
                   {list.map((t) => (
-                    <div key={t.id} className={'row' + (sel?.type === 'conv' && sel.id === t.convId ? ' sel' : '')} onClick={() => setSel({ type: 'conv', id: t.convId })}>
+                    <div key={t.id} className={'row' + (sel?.type === 'conv' && sel.id === t.convId ? ' sel' : '')} {...act(() => setSel({ type: 'conv', id: t.convId }))}
+                      draggable onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData(TAB_MIME, 'conv:' + t.convId); }}>
                       <Avatar agent={ctx.agentMap[t.owner]} id={t.owner} size={24} />
                       <div className="row-text"><div className="row-title">{t.parent ? '↳ ' : ''}{t.title}</div><div className="row-sub">@{t.owner}{t.cost ? ` · $${t.cost.toFixed(3)}` : ''}</div></div>
                       {t.status === 'running' && <span className="dot live" title="Đang làm" />}
@@ -144,44 +183,45 @@ async function openManager({ p, project, setSel }) {
   setSel({ type: 'conv', id: c.id });
 }
 
-function SummaryAll({ ctx }) {
-  const { p, project, s } = ctx;
-  const job = s.summary;
-  const missing = p.agents.filter((a) => !a.profile && !a.error);
-  if (job?.running) {
-    return (
-      <div className="summary-job">
-        <div className="small">Đang viết giới thiệu {job.done}/{job.total}{job.current?.length ? ` · ${job.current.join(', ')}` : ''}</div>
-        <div className="bar full"><div style={{ width: (job.total ? (job.done / job.total) * 100 : 0) + '%' }} /></div>
-        <button className="small" onClick={() => call('agent.summarizeCancel', { project })}>Huỷ</button>
-      </div>
-    );
-  }
-  const run = (onlyMissing) => {
-    const list = onlyMissing ? missing : p.agents.filter((a) => !a.error);
-    if (!list.length) return;
-    const tok = list.reduce((n, a) => n + estTokens(a), 0);
-    if (confirm(`Claude (Haiku) sẽ viết giới thiệu cho ${list.length} agent.\nƯớc tính ~${Math.round(tok / 1000)}k token, trừ vào hạn mức gói. Tiếp tục?`)) {
-      call('agent.summarizeAll', { project, onlyMissing }).catch((e) => alert(e.message));
-    }
-  };
+const missingProfiles = (p) => p.agents.filter((a) => !a.profile && !a.error);
+async function summarize({ p, project }, onlyMissing) {
+  const list = onlyMissing ? missingProfiles(p) : p.agents.filter((a) => !a.error);
+  const tok = list.reduce((n, a) => n + estTokens(a), 0);
+  if (list.length && await ask(`Claude (Haiku) sẽ viết giới thiệu cho ${list.length} agent.\nƯớc tính ~${Math.round(tok / 1000)}k token, trừ vào hạn mức gói. Tiếp tục?`, 'Viết giới thiệu', false)) call('agent.summarizeAll', { project, onlyMissing }).catch((e) => tell('Không viết được giới thiệu\n' + e.message));
+}
+
+// Tiến độ và kết quả viết giới thiệu; chưa chạy lần nào thì không hiện gì
+function SummaryJob({ ctx }) {
+  const { project, s: { summary: job } } = ctx;
+  if (!job?.total) return null;
+  if (!job.running) return <div className="small muted">Đã viết {job.done - job.failed.length}/{job.total} giới thiệu{job.failed.length ? ` · lỗi ${job.failed.length}: ${job.failed.map((f) => f.id).join(', ')}` : ''}{job.cost ? ` · ≈$${job.cost.toFixed(3)}` : ''}</div>;
   return (
     <div className="summary-job">
-      <div className="row-btns">
-        <button className="small grow" disabled={!missing.length} onClick={() => run(true)} title="Claude (Haiku) viết hồ sơ ngắn cho agent chưa có giới thiệu, hoặc file agent đã đổi">
-          ✨ Giới thiệu{missing.length ? ` (${missing.length} thiếu)` : ' (đủ)'}
-        </button>
-        <button className="small ghost" onClick={() => run(false)} title="Viết lại giới thiệu cho tất cả agent">↻ Tất cả</button>
-      </div>
-      {job && !job.running && job.total > 0 && (
-        <div className="small muted">Xong {job.done - job.failed.length}/{job.total}{job.failed.length ? ` · lỗi ${job.failed.length}: ${job.failed.map((f) => f.id).join(', ')}` : ''}{job.cost ? ` · ≈$${job.cost.toFixed(3)}` : ''}</div>
-      )}
+      <div className="row-btns small"><span className="grow">Đang viết giới thiệu {job.done}/{job.total}</span><button className="link" onClick={() => call('agent.summarizeCancel', { project })}>Huỷ</button></div>
+      <div className="bar full"><div style={{ width: (job.done / job.total) * 100 + '%' }} /></div>
     </div>
   );
 }
 
-// Trò chuyện chia 3 tab con: Home (nhóm, họp — xếp được vào nhóm), DM (1-1 với một agent), AI (chat thuần với Claude)
-const SECTIONS = [['home', '🏠 Home'], ['dm', '💬 DM'], ['ai', '✳ AI']];
+// Nút ⋯ mở danh sách lệnh; chọn xong, bấm ra ngoài hoặc Esc thì đóng
+function Menu({ label, children }) {
+  const [open, setOpen] = useState(false); const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e) => { if (e.key === 'Escape' || (e.type === 'mousedown' && !ref.current?.contains(e.target))) setOpen(false); };
+    document.addEventListener('mousedown', close); document.addEventListener('keydown', close);
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', close); };
+  }, [open]);
+  return (
+    <span className="menu-anchor" ref={ref}>
+      <button className="ghost icon-btn" aria-label={label} title={label} aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="more" /></button>
+      {open && <div className="menu" onClick={() => setOpen(false)}>{children}</div>}
+    </span>
+  );
+}
+
+// Trò chuyện chia 3 tab con: Chung (nhóm, họp — xếp được vào nhóm), Riêng (1-1 với một agent), Claude (chat thuần, bot quản lý)
+const SECTIONS = [['home', 'Chung'], ['dm', 'Riêng'], ['ai', 'Claude']];
 const sectionOf = (c) => (c.agents.length === 1 && ['claude', MANAGER_ID].includes(c.agents[0]) ? 'ai' : c.type === 'direct' ? 'dm' : 'home');
 const ICONS = ['📁', '🎮', '🎨', '🧩', '🚀', '🧪', '🐞', '📣', '💡', '🗓️', '📋', '🎵', '🧠', '⚙️', '🌟', '🔥', '🏆', '📦', '🛠️', '💬', '🌱', '🧭', '🎯', '📚'];
 
@@ -208,12 +248,12 @@ function Conversations({ ctx, sel, convs }) {
   const row = (c) => {
     const other = c.type === 'direct' ? agentMap[c.agents[0]] : null;
     return (
-      <div key={c.id} className={'row' + (sel?.type === 'conv' && sel.id === c.id ? ' sel' : '') + (dragId === c.id ? ' dragging' : '')} onClick={() => setSel({ type: 'conv', id: c.id })}
-        draggable={section === 'home'} onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; setDragId(c.id); }} onDragEnd={() => { setDragId(null); setDropOn(null); }}>
+      <div key={c.id} className={'row' + (sel?.type === 'conv' && sel.id === c.id ? ' sel' : '') + (dragId === c.id ? ' dragging' : '')} {...act(() => setSel({ type: 'conv', id: c.id }))}
+        draggable onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData(TAB_MIME, 'conv:' + c.id); setDragId(c.id); }} onDragEnd={() => { setDragId(null); setDropOn(null); }}>
         <div className="stack">{c.agents.slice(0, 3).map((a) => <Avatar key={a} agent={agentMap[a]} id={a} size={22} />)}</div>
         <div className="row-text">
           <div className="row-title">{c.title}</div>
-          <div className="row-sub">{section === 'home' ? `${c.kind === 'meeting' ? 'Họp' : 'Nhóm'} · ${c.agents.length} người · ${c.mode === 'discuss' ? 'Thảo luận' : 'Làm việc'}${c.minutes ? ' · có biên bản' : ''}` : section === 'dm' ? `${other?.domain || c.agents[0]} · ${c.mode === 'discuss' ? 'Thảo luận' : 'Làm việc'}` : c.mode === 'discuss' ? 'Thảo luận' : 'Làm việc'}</div>
+          <div className="row-sub">{[section === 'home' ? (c.kind === 'meeting' ? 'Họp' : 'Nhóm') + ` ${c.agents.length} người` : section === 'dm' && (other?.domain || c.agents[0]), c.mode === 'work' && 'Làm việc', c.minutes && 'có biên bản', ago(c.updatedAt)].filter(Boolean).join(' · ')}</div>
         </div>
         {s.running[c.id] && <span className="dot live" title="Đang chạy" />}
       </div>
@@ -221,20 +261,20 @@ function Conversations({ ctx, sel, convs }) {
   };
   return (
     <>
-      <div className="subtabs">{SECTIONS.map(([k, label]) => <button key={k} className={section === k ? 'on' : ''} onClick={() => pick(k)}>{label} <span className="muted">{count(k)}</span></button>)}</div>
+      <div className="subtabs">{SECTIONS.map(([k, label]) => <button key={k} className={section === k ? 'on' : ''} onClick={() => pick(k)}>{label}{count(k) > 0 && <span className="count">{count(k)}</span>}</button>)}</div>
       {section === 'home' && (
         <div className="side-tools row-btns">
-          <button className="primary" onClick={() => setModal({ type: 'newConv' })}>＋ Trò chuyện / họp</button>
-          <button onClick={() => setEditing({})} title="Tạo nhóm để xếp các cuộc trò chuyện">＋ Nhóm</button>
+          <button className="primary" onClick={() => setModal({ type: 'newConv' })}><Icon name="plus" />Trò chuyện, họp</button>
+          <button onClick={() => setEditing({})} title="Tạo nhóm để xếp các cuộc trò chuyện"><Icon name="folder" />Nhóm</button>
         </div>
       )}
-      {section === 'dm' && <div className="side-tools row-btns"><button className="primary" onClick={() => setModal({ type: 'newConv', dm: true })}>＋ Nhắn riêng cho một người</button></div>}
-      {section === 'ai' && <div className="side-tools row-btns"><button className="primary" onClick={async () => { const c = await call('conv.create', { project, agents: [] }); setSel({ type: 'conv', id: c.id }); }}>＋ Chat mới với Claude</button><button onClick={() => openManager(ctx)} title="Xếp phòng ban, tạo nhóm, cuộc trò chuyện, phòng họp bằng lời">🤖 Bot quản lý</button></div>}
+      {section === 'dm' && <div className="side-tools row-btns"><button className="primary" onClick={() => setModal({ type: 'newConv', dm: true })}><Icon name="plus" />Nhắn riêng cho một người</button></div>}
+      {section === 'ai' && <div className="side-tools row-btns"><button className="primary" onClick={async () => { const c = await call('conv.create', { project, agents: [] }); setSel({ type: 'conv', id: c.id }); }}><Icon name="plus" />Chat với Claude</button><button onClick={() => openManager(ctx)} title="Xếp phòng ban, tạo nhóm, cuộc trò chuyện, phòng họp bằng lời"><Icon name="bot" />Bot</button></div>}
       <div className="scroll">
-        {section !== 'home' && !list.length && <div className="muted pad">{section === 'dm' ? 'Chưa có tin nhắn riêng. Nhắn riêng để hỏi nhanh một người.' : 'Chưa có chat với Claude. Claude ở đây không giữ vai trò agent nào.'}</div>}
+        {section !== 'home' && !list.length && <Empty icon="chat" title={section === 'dm' ? 'Chưa nhắn riêng ai' : 'Chưa chat với Claude'}>{section === 'dm' ? 'Nhắn riêng để hỏi nhanh một người trong đội.' : 'Claude ở đây không giữ vai trò agent nào.'}</Empty>}
         {section !== 'home' && list.map(row)}
         {section === 'home' && <>
-          {!list.length && !groups.length && <div className="muted pad">Chưa có cuộc trò chuyện nhóm hay cuộc họp nào.</div>}
+          {!list.length && !groups.length && <Empty icon="users" title="Chưa có cuộc nào">Rủ vài người vào một cuộc trò chuyện hoặc cuộc họp để bắt đầu.</Empty>}
           {(ungrouped.length > 0 || (dragId && groups.length > 0)) && (
             <div className={'group' + (dropOn === 'none' ? ' drop' : '')} {...drop('none', null)}>
               {groups.length > 0 && <div className="group-title">Chưa xếp nhóm · {ungrouped.length}</div>}
@@ -245,19 +285,19 @@ function Conversations({ ctx, sel, convs }) {
             const items = list.filter((c) => c.groupId === g.id);
             return (
               <div key={g.id} className={'group group-box' + (g.collapsed ? ' collapsed' : '') + (dropOn === g.id ? ' drop' : '')} {...drop(g.id, g.id)}>
-                <div className="group-head" onClick={() => call('group.update', { project, id: g.id, patch: { collapsed: !g.collapsed } })}>
-                  <svg className={'chev' + (g.collapsed ? ' closed' : '')} viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                <div className="group-head" aria-expanded={!g.collapsed} {...act(() => call('group.update', { project, id: g.id, patch: { collapsed: !g.collapsed } }))}>
+                  <Chevron open={!g.collapsed} />
                   <span className="group-icon">{g.icon}</span>
                   <b className="grow">{g.name}</b><span className="muted small">{items.length}</span>
-                  <button className="ghost small" title="Tạo trò chuyện trong nhóm này" aria-label={`Tạo trò chuyện trong nhóm ${g.name}`} onClick={(e) => { e.stopPropagation(); setModal({ type: 'newConv', groupId: g.id }); }}>＋</button>
-                  <button className="ghost small" title="Đổi tên, biểu tượng" aria-label={`Sửa nhóm ${g.name}`} onClick={(e) => { e.stopPropagation(); setEditing(g); }}>✎</button>
+                  <button className="ghost small" title="Tạo trò chuyện trong nhóm này" aria-label={`Tạo trò chuyện trong nhóm ${g.name}`} onClick={(e) => { e.stopPropagation(); setModal({ type: 'newConv', groupId: g.id }); }}><Icon name="plus" size={13} /></button>
+                  <button className="ghost small" title="Đổi tên, biểu tượng" aria-label={`Sửa nhóm ${g.name}`} onClick={(e) => { e.stopPropagation(); setEditing(g); }}><Icon name="edit" size={13} /></button>
                 </div>
                 {!g.collapsed && items.map(row)}
                 {!g.collapsed && !items.length && <div className="muted small group-empty">Kéo cuộc trò chuyện vào đây</div>}
               </div>
             );
           })}
-          {groups.length > 0 && <div className="muted small pad">Kéo-thả để xếp nhóm, hoặc chọn nhóm trong menu ⚙ của cuộc trò chuyện.</div>}
+          {groups.length > 0 && <div className="muted small pad">Kéo-thả để xếp nhóm, hoặc chọn nhóm trong menu ⋯ của cuộc trò chuyện.</div>}
         </>}
       </div>
       {editing && <GroupEditor group={editing} onClose={() => setEditing(null)}
@@ -273,17 +313,15 @@ function GroupEditor({ group, onClose, save: doSave, remove: doRemove, title, pl
   const [icon, setIcon] = useState(group.icon ?? '📁');
   const [err, setErr] = useState('');
   const save = async () => { try { await doSave(name, icon); onClose(); } catch (e) { setErr(e.message); } };
-  const remove = async () => { if (confirm(doRemove.msg)) { await doRemove.run(); onClose(); } };
+  const remove = async () => { if (await ask(doRemove.msg.replace('? ', '?\n'), 'Xoá')) { await doRemove.run(); onClose(); } };
   return (
-    <div className="modal-bg" onClick={onClose}>
-      <div className="modal narrow" onClick={(e) => e.stopPropagation()}>
-        <h3>{title ?? (isNew ? 'Nhóm mới' : 'Sửa nhóm')}</h3>
-        <div className="row-btns"><span className="group-icon big">{icon}</span><input className="grow" autoFocus placeholder={placeholder} value={name} maxLength={40} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && name.trim() && save()} /></div>
+    <Modal className="narrow" title={title ?? 'Nhóm'} onClose={onClose}>
+        <ModalHead title={title ?? (isNew ? 'Nhóm mới' : 'Sửa nhóm')} onClose={onClose} />
+        <div className="row-btns"><span className="group-icon big">{icon}</span><input className="grow" aria-label={title ?? 'Tên nhóm'} autoFocus placeholder={placeholder} value={name} maxLength={40} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && name.trim() && save()} /></div>
         <div className="icon-grid">{ICONS.map((i) => <button key={i} className={'ghost' + (i === icon ? ' on' : '')} onClick={() => setIcon(i)} aria-label={'Biểu tượng ' + i}>{i}</button>)}</div>
         <input placeholder="Hoặc gõ / dán một emoji khác" onChange={(e) => { const v = e.target.value.trim(); if (v) setIcon([...new Intl.Segmenter().segment(v)][0].segment); }} />
         {err && <div className="issue error">{err}</div>}
         <div className="row-btns">{doRemove && <button className="danger" onClick={remove}>Xoá</button>}<div className="spacer" /><button onClick={onClose}>Huỷ</button><button className="primary" disabled={!name.trim()} onClick={save}>{isNew ? 'Tạo' : 'Lưu'}</button></div>
-      </div>
-    </div>
+    </Modal>
   );
 }

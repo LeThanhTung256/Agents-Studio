@@ -370,3 +370,21 @@ test('bot quản lý tạo agent: ghi file agent (không ghi đè), chặn id/c�
   assert.throws(() => act.create_agent({ id: 'sound-designer', description: 'x', prompt: 'y' }), /Đã có/);
   fs.rmSync(orch.projectPath, { recursive: true, force: true });
 });
+
+test('bot quản lý sửa agent: đổi avatar, giới thiệu; giữ phần khác, chặn đầu vào sai, báo giao diện', () => {
+  const { orch, state } = fakeOrch(['a', 'b']);
+  const scan = { agents: [{ id: 'a', hash: 'h1', description: 'Mô tả', tools: ['Read'], body: 'Prompt' }, { id: 'b', hash: 'h2', description: '', tools: [], body: '' }] };
+  orch.getScan = () => scan; const sent = []; orch.emit = (ev, d) => sent.push([ev, d.agentId]);
+  state.agents.a = { displayName: 'An', avatar: 'data:image/png;base64,xxx' };
+  const act = managerActions(orch);
+  assert.equal(act.get_agent({ id: 'a' }).avatar, '(ảnh tải lên)');
+  for (const bad of [{ id: 'ma', avatar: '🎨' }, { id: 'a' }, { id: 'a', avatar: 'abc' }, { id: 'a', avatar: '' }, { id: 'a', avatar: '🎨', intro: ' ' }]) assert.throws(() => act.update_agent(bad));
+  assert.equal(state.agents.a.avatar, 'data:image/png;base64,xxx'); assert.deepEqual(sent, []); // lỗi thì không đổi gì
+  act.update_agent({ id: 'a', avatar: '👨‍💻🎨' });
+  assert.deepEqual([state.agents.a, state.profiles.a], [{ displayName: 'An', avatar: '👨‍💻' }, undefined]);
+  act.update_agent({ id: 'a', intro: ' **Giới thiệu** x ' });
+  assert.deepEqual([state.profiles.a.hash, state.profiles.a.text, state.agents.a.avatar], ['h1', '**Giới thiệu** x', '👨‍💻']);
+  assert.deepEqual(sent, [['agent.updated', 'a'], ['agent.profile', 'a']]);
+  assert.deepEqual(act.team_overview().agents.map((x) => [x.id, x.avatar, x.hasIntro]), [['a', '👨‍💻', true], ['b', null, false]]);
+  scan.agents[0].hash = 'h3'; assert.equal(act.get_agent({ id: 'a' }).intro, null); // file agent đổi: cần viết lại
+});

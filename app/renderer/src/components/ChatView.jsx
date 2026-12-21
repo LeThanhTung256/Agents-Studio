@@ -1,10 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { call, studio } from '../api.js';
-import { Avatar, fmtTok, ModelEffortPicker, nameOf, SOURCE_VI, STATUS_VI, TASK_VI, withClaude } from './Common.jsx';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { call } from '../api.js';
+import { useDraft } from '../stored.js';
+import { act, ask, askText, Avatar, fmtTok, ModelEffortPicker, nameOf, SOURCE_VI, STATUS_VI, TASK_VI, tell, withClaude } from './Common.jsx';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import MentionInput from './MentionInput.jsx';
 import AddMemberPopover from './AddMemberPopover.jsx';
+import { ApprovalCard } from './ActivityPanel.jsx';
+import Icon, { Chevron } from './Icon.jsx';
 
 // Văn bản trong markdown (không đụng code): @tên → <span class="mention"> (bỏ qua email a@b.com);
 // xuống dòng đơn giữ là xuống dòng (agent viết báo cáo ĐÃ LÀM / FILE / … mỗi ý một dòng, markdown chuẩn sẽ dồn thành 1 đoạn)
@@ -28,7 +31,7 @@ function CodeBlock({ node, ...props }) {
   return <div className="code-wrap"><pre ref={ref} {...props} /><button className={'copy-code' + (ok ? ' ok' : '')} onClick={copy} title="Sao chép khối này">{ok ? '✓ Đã chép' : 'Sao chép'}</button></div>;
 }
 const MD_COMPONENTS = { a: ({ node, ...props }) => <a {...props} target="_blank" rel="noreferrer" />, pre: CodeBlock }; // Electron mở link bằng trình duyệt ngoài
-export const Md = ({ text }) => <div className="md"><Markdown remarkPlugins={MD_PLUGINS} components={MD_COMPONENTS}>{text}</Markdown></div>;
+export const Md = memo(({ text }) => <div className="md"><Markdown remarkPlugins={MD_PLUGINS} components={MD_COMPONENTS}>{text}</Markdown></div>); // memo: chữ đang chảy vào tin mới thì tin cũ không dựng lại
 
 // Tin dài (> 12 dòng) thu gọn, trừ tin mới nhất (thường là câu bạn đang đọc, có khi vừa yêu cầu Chi tiết)
 const isLong = (t = '') => t.split('\n').length > 12 || t.length > 1400;
@@ -52,21 +55,29 @@ function MemoryNote({ m, onOpen }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="memory-note">
-      <div className="memory-head" onClick={() => setOpen(!open)}>
-        <span>🧠</span><span>Đã nạp bộ nhớ từ</span>
+      <div className="memory-head" aria-expanded={open} {...act(() => setOpen(!open))}>
+        <Icon name="memory" /><span>Đã nạp bộ nhớ từ</span>
         <span className="ref link" onClick={(e) => { e.stopPropagation(); onOpen(m.ref.id); }} title="Mở cuộc trò chuyện này">#{m.ref.title}</span>
         {m.count > 0 && <span className="muted small">· tóm {m.count} tin</span>}
         <div className="spacer" />
-        <svg className={'chev' + (open ? '' : ' closed')} viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
+        <Chevron open={open} />
       </div>
       {open && <Md text={m.text} />}
     </div>
   );
 }
 
+const STARTERS = ['Bạn giúp được gì cho dự án này?', 'Xem qua dự án và nói việc nên làm trước', 'Có rủi ro nào tôi nên biết?'];
+const MEETING_STARTERS = ['Chốt mục tiêu và phạm vi cho tuần này', 'Rà lại rủi ro lớn nhất và ai xử lý', 'Chia việc cho tính năng tiếp theo'];
+
+export async function renameConv({ project }, conv) {
+  const title = await askText('Đổi tên cuộc trò chuyện', conv.title);
+  if (title && title !== conv.title) call('conv.update', { project, id: conv.id, patch: { title } }).catch((e) => tell('Không đổi được tên\n' + e.message));
+}
+
 export default function ChatView({ ctx, conv, detached }) {
   const { s, p, project, agentMap, setModal } = ctx;
-  const [text, setText] = useState('');
+  const [text, setText] = useDraft(conv.id);
   const [turn, setTurn] = useState({});
   const [showCfg, setShowCfg] = useState(false);
   const [eff, setEff] = useState({});
@@ -81,6 +92,7 @@ export default function ChatView({ ctx, conv, detached }) {
     return () => document.removeEventListener('mousedown', close);
   }, [menuOpen]);
   const listRef = useRef(null);
+  const composerRef = useRef(null);
   const ctxConvAgents = useRef(conv.agents);
   useEffect(() => { ctxConvAgents.current = conv.agents; }, [conv.agents]);
   const msgs = s.messages[conv.id] ?? [];
@@ -90,19 +102,24 @@ export default function ChatView({ ctx, conv, detached }) {
   useEffect(() => { call('conv.effective', { project, id: conv.id, turn }).then(setEff).catch(() => {}); }, [conv, turn, p.settings, p.agents]);
   // Chỉ tự cuộn khi đang ở cuối danh sách (hoặc bạn vừa gửi tin), để đọc tin cũ không bị kéo xuống
   const stick = useRef(true);
+  const lastTop = useRef(0);
   const lastLen = useRef(msgs.length);
   const [atBottom, setAtBottom] = useState(true);
   const toBottom = () => { const el = listRef.current; if (el) el.scrollTop = el.scrollHeight; };
   const onScroll = () => {
     const el = listRef.current;
-    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    // chỉ thôi bám đáy khi bạn thật sự cuộn lên: nội dung mới có thể dài ra trước khi sự kiện cuộn tới
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 40) stick.current = true; else if (el.scrollTop < lastTop.current - 2) stick.current = false;
+    lastTop.current = el.scrollTop;
     setAtBottom(stick.current);
   };
   useEffect(() => { stick.current = true; setAtBottom(true); toBottom(); }, [conv.id]);
+  // khung đổi cỡ (ô nhập cao lên, chia khung, thẻ duyệt hiện ra) mà đang ở cuối thì vẫn ở cuối
+  useEffect(() => { const o = new ResizeObserver(() => stick.current && toBottom()); o.observe(listRef.current); return () => o.disconnect(); }, []);
   useEffect(() => {
     const grew = msgs.length > lastLen.current; lastLen.current = msgs.length;
     if (stick.current || (grew && msgs.at(-1)?.role === 'user')) toBottom();
-  }, [msgs.length, s.drafts]);
+  }, [msgs.length, s.drafts, p.approvals?.length]);
 
   const drafts = conv.agents.map((a) => ({ a, text: s.drafts[`${conv.id}:${a}`], st: s.statuses[`${conv.id}:${a}`] })).filter((x) => x.st && ['thinking', 'working', 'waiting'].includes(x.st.status));
 
@@ -129,11 +146,30 @@ export default function ChatView({ ctx, conv, detached }) {
     return sum;
   }, [p.sessions, s.usage, conv.id]);
 
+  const members = (
+    <div className={'members' + (conv.agents.length > 5 ? ' many' : '')}>
+      {conv.agents.map((a) => (
+        <span key={a} className={'member' + (conv.host === a ? ' host' : '')} title={a + (conv.host === a ? ' · chủ trì' : '')}>
+          <Avatar agent={agentMap[a]} id={a} size={20} /><span className="member-name">{nameOf(agentMap[a]) ?? a}</span>
+          {conv.host === a && <Icon name="star" size={12} fill />}
+          {conv.agents.length > 1 && <button className="x" onClick={() => update({ agents: conv.agents.filter((x) => x !== a) })} aria-label={`Bỏ ${a} khỏi cuộc trò chuyện`}><Icon name="x" size={11} /></button>}
+        </span>
+      ))}
+      <span className="add-member">
+        <button className="ghost" onClick={() => setAddOpen(!addOpen)} title="Tìm và thêm nhân sự" aria-label="Thêm người"><Icon name="plus" size={14} />{conv.agents.length < 4 && <span className="member-name">Thêm người</span>}</button>
+        {addOpen && <AddMemberPopover agents={withClaude(p.agents)} members={conv.agents} warnAt={p.settings.budget.warnGroupSize} onAdd={(id) => { ctxConvAgents.current = [...ctxConvAgents.current, id]; update({ agents: ctxConvAgents.current }); }} onClose={() => setAddOpen(false)} />}
+      </span>
+      <span className="spacer" />
+      {totals.cost > 0 && <span className="small muted cost" title={`Chi phí cả cuộc\nToken vào ${fmtTok(totals.in)} (gồm cache) · token ra ${fmtTok(totals.out)}`}>≈${totals.cost.toFixed(2)}</span>}
+    </div>
+  );
   return (
     <div className="chat">
       <div className="chat-head">
         <div className="head-row">
-          <input className="title-input grow" defaultValue={conv.title} key={conv.id + conv.title} onBlur={(e) => e.target.value !== conv.title && update({ title: e.target.value })} />
+          {/* trong khung đã có tên ở tab (đổi tên ở menu), chỉ cửa sổ riêng mới cần dòng tên */}
+          {!detached ? members : <input className="title-input grow" aria-label="Tên cuộc trò chuyện" defaultValue={conv.title} key={conv.id + conv.title} onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && e.target.blur()} onBlur={(e) => e.target.value !== conv.title && update({ title: e.target.value })} />}
+          <div className="head-modes">
           <div className="seg">
             <button className={conv.mode === 'discuss' ? 'on' : ''} onClick={() => update({ mode: 'discuss' })} title="Chỉ đọc, phiên nhẹ, rẻ">Thảo luận</button>
             <button className={conv.mode === 'work' ? 'on' : ''} onClick={() => update({ mode: 'work' })} title="Đủ công cụ, thay đổi qua Hộp duyệt">Làm việc</button>
@@ -144,21 +180,13 @@ export default function ChatView({ ctx, conv, detached }) {
               <button className={conv.kind === 'meeting' ? 'on' : ''} onClick={() => update({ kind: 'meeting', mode: 'discuss' })}>Họp</button>
             </div>
           )}
-          {conv.mode === 'work' && conv.worktree && (
-            <span className="wt-bar" title={`Agent sửa file trong bản sao riêng: ${conv.worktree.cwd}\nProject chính không đổi cho tới khi bạn gộp.`}>
-              <span className="chip">🌿 Bản sao riêng{conv.worktree.changed ? ` · ${conv.worktree.changed} file đổi` : ''}</span>
-              <button disabled={running} onClick={() => call('worktree.merge', { project, convId: conv.id }).catch((e) => alert(e.message))} title="Đưa thay đổi của agent vào project chính (file bị sửa ở cả hai nơi sẽ được đánh dấu chỗ đụng nhau)">Gộp vào project</button>
-              <button className="ghost" disabled={running} onClick={() => confirm('Bỏ bản sao riêng? Mọi thay đổi chưa gộp sẽ mất.') && call('worktree.discard', { project, convId: conv.id }).catch((e) => alert(e.message))} title="Xoá bản sao, bỏ thay đổi chưa gộp">Bỏ bản sao</button>
-            </span>
-          )}
-          {totals.cost > 0 && <span className="chip" title={`Token vào ${fmtTok(totals.in)} (gồm cache) · token ra ${fmtTok(totals.out)}`}>≈${totals.cost.toFixed(3)} · {fmtTok(totals.in + totals.out)} tok</span>}
-          {running && <button className="danger" onClick={() => call('chat.stop', { project, convId: conv.id })}>■ Dừng</button>}
+          </div>
           <span className="menu-anchor" ref={menuRef}>
-            <button className={menuOpen ? 'on' : ''} onClick={() => setMenuOpen(!menuOpen)} title="Cài đặt cuộc trò chuyện" aria-label="Cài đặt cuộc trò chuyện">⚙</button>
+            <button className={'ghost icon-btn' + (menuOpen ? ' on' : '')} onClick={() => setMenuOpen(!menuOpen)} title="Cài đặt cuộc trò chuyện" aria-label="Cài đặt cuộc trò chuyện"><Icon name="settings" /></button>
             {menuOpen && (
               <div className="conv-menu">
                 {conv.type === 'group' && !conv.taskId && (
-                  <label className="menu-row">Nhóm (tab Home)
+                  <label className="menu-row">Xếp vào nhóm
                     <select value={conv.groupId ?? ''} onChange={(e) => update({ groupId: e.target.value || null })}>
                       <option value="">Chưa xếp nhóm</option>
                       {(p.convGroups ?? []).map((g) => <option key={g.id} value={g.id}>{g.icon} {g.name}</option>)}
@@ -175,39 +203,35 @@ export default function ChatView({ ctx, conv, detached }) {
                 {conv.type === 'group' && conv.kind !== 'meeting' && (
                   <div className="menu-row" title="Khi bạn gọi nhiều agent trong cùng một tin (vd @a @b hoặc @all)">Nhiều người được gọi
                     <div className="seg">
-                      <button className={conv.parallel !== false ? 'on' : ''} onClick={() => update({ parallel: true })} title="Trả lời đồng thời, không chờ nhau">⇉ Song song</button>
-                      <button className={conv.parallel === false ? 'on' : ''} onClick={() => update({ parallel: false })} title="Người sau đọc được câu trả lời của người trước">→ Lần lượt</button>
+                      <button className={conv.parallel !== false ? 'on' : ''} onClick={() => update({ parallel: true })} title="Trả lời đồng thời, không chờ nhau">Song song</button>
+                      <button className={conv.parallel === false ? 'on' : ''} onClick={() => update({ parallel: false })} title="Người sau đọc được câu trả lời của người trước">Lần lượt</button>
                     </div>
                   </div>
                 )}
-                <button className={showCfg ? 'on' : ''} onClick={() => { setShowCfg(!showCfg); setMenuOpen(false); }}>Model / Effort theo agent…</button>
-                {!detached && <button onClick={() => { studio.openPanel({ project, panel: 'conv:' + conv.id, title: conv.title }); setMenuOpen(false); }}>⧉ Tách ra cửa sổ riêng</button>}
-                {!detached && <button className="danger" onClick={() => confirm('Xoá cuộc trò chuyện này?') && call('conv.delete', { project, id: conv.id }).then(() => ctx.setSel(null))}>🗑 Xoá cuộc trò chuyện</button>}
+                <button className={showCfg ? 'on' : ''} onClick={() => { setShowCfg(!showCfg); setMenuOpen(false); }}><Icon name="settings" />Model, effort theo từng người…</button>
+                {!detached && <button onClick={() => { setMenuOpen(false); renameConv(ctx, conv); }}><Icon name="edit" />Đổi tên…</button>}
+                {!detached && <button onClick={() => { ctx.popOut('conv:' + conv.id); setMenuOpen(false); }}><Icon name="external" />Tách ra cửa sổ riêng</button>}
+                {!detached && <button className="danger" onClick={async () => { setMenuOpen(false); if (await ask(`Xoá cuộc trò chuyện này?\n${conv.title}`, 'Xoá')) call('conv.delete', { project, id: conv.id }).then(() => ctx.setSel(null)).catch((e) => tell('Không xoá được\n' + e.message)); }}><Icon name="trash" />Xoá cuộc trò chuyện</button>}
               </div>
             )}
           </span>
         </div>
-        <div className="members">
-          {conv.agents.map((a) => (
-            <span key={a} className="member" title={a}>
-              <Avatar agent={agentMap[a]} id={a} size={20} />{nameOf(agentMap[a]) ?? a}
-              {conv.host === a && <span className="chip tiny">chủ trì</span>}
-              {conv.agents.length > 1 && <button className="x" onClick={() => update({ agents: conv.agents.filter((x) => x !== a) })}>×</button>}
+        {detached && members}
+        {conv.mode === 'work' && conv.worktree && (
+            <span className="wt-bar" title={`Agent sửa file trong bản sao riêng: ${conv.worktree.cwd}\nProject chính không đổi cho tới khi bạn gộp.`}>
+              <span className="chip">Bản sao riêng{conv.worktree.changed ? ` · ${conv.worktree.changed} file đổi` : ''}</span>
+              <button disabled={running} onClick={() => call('worktree.merge', { project, convId: conv.id }).catch((e) => tell('Không gộp được\n' + e.message))} title="Đưa thay đổi của agent vào project chính (file bị sửa ở cả hai nơi sẽ được đánh dấu chỗ đụng nhau)">Gộp vào project</button>
+              <button className="ghost" disabled={running} onClick={async () => await ask('Bỏ bản sao riêng?\nMọi thay đổi chưa gộp sẽ mất.', 'Bỏ bản sao') && call('worktree.discard', { project, convId: conv.id }).catch((e) => tell('Không bỏ được bản sao\n' + e.message))} title="Xoá bản sao, bỏ thay đổi chưa gộp">Bỏ bản sao</button>
             </span>
-          ))}
-          <span className="add-member">
-            <button className="ghost" onClick={() => setAddOpen(!addOpen)} title="Tìm và thêm nhân sự">＋ Thêm người</button>
-            {addOpen && <AddMemberPopover agents={withClaude(p.agents)} members={conv.agents} warnAt={p.settings.budget.warnGroupSize} onAdd={(id) => { ctxConvAgents.current = [...ctxConvAgents.current, id]; update({ agents: ctxConvAgents.current }); }} onClose={() => setAddOpen(false)} />}
-          </span>
-        </div>
+          )}
       </div>
 
       {task && (
         <div className="task-bar">
           <span className={'status task-' + task.status}>{TASK_VI[task.status]}</span>
           <span className="grow"><b>Việc:</b> {task.title}{task.acceptance && <span className="muted"> · xong khi: {task.acceptance}</span>}</span>
-          {task.status === 'todo' && <button className="small primary" disabled={running} onClick={() => call('task.run', { project, id: task.id })}>▶ Chạy</button>}
-          {task.status !== 'done' && <button className="small" onClick={() => call('task.update', { project, id: task.id, patch: { status: 'done' } })}>✓ Đánh dấu xong</button>}
+          {task.status === 'todo' && <button className="small primary" disabled={running} onClick={() => call('task.run', { project, id: task.id })}>Chạy</button>}
+          {task.status !== 'done' && <button className="small" onClick={() => call('task.update', { project, id: task.id, patch: { status: 'done' } })}><Icon name="check" size={14} />Đánh dấu xong</button>}
         </div>
       )}
 
@@ -230,7 +254,14 @@ export default function ChatView({ ctx, conv, detached }) {
       <div className="msgs" ref={listRef} onScroll={onScroll}>
         {conv.minutes && <Minutes m={conv.minutes} agentMap={agentMap} tasks={p.tasks ?? []} onOpen={(convId) => ctx.setSel({ type: 'conv', id: convId })}
           onAssign={(it, i) => assign({ owner: it.owner ?? '', title: it.title, acceptance: it.acceptance, context: conv.minutes.text, fromMinutes: { convId: conv.id, index: i } })} />}
-        {msgs.length === 0 && <div className="muted pad">Bắt đầu bằng một tin nhắn. Dùng @tên để gọi đích danh{conv.type === 'group' ? '; không tag thì người chủ trì trả lời. Agent không tự gọi nhau, chỉ đề xuất để bạn bấm' : ''}.</div>}
+        {msgs.length === 0 && !running && (
+          <div className="chat-empty">
+            <div className="stack big">{conv.agents.slice(0, 4).map((a) => <Avatar key={a} agent={agentMap[a]} id={a} size={52} />)}</div>
+            <h2>{conv.type === 'group' ? (conv.kind === 'meeting' ? 'Phòng họp đã sẵn sàng' : 'Cả nhóm đã có mặt') : `${nameOf(agentMap[conv.agents[0]]) ?? conv.agents[0]} đang chờ bạn`}</h2>
+            <p className="muted">{conv.type === 'group' ? 'Gõ @tên để gọi đích danh, không gọi ai thì người chủ trì trả lời.' : agentMap[conv.agents[0]]?.domain ?? 'Nhắn một câu để bắt đầu.'}</p>
+            <div className="starters">{(conv.kind === 'meeting' ? MEETING_STARTERS : STARTERS).map((t) => <button key={t} onClick={() => { setText(t); document.activeElement?.blur(); composerRef.current?.querySelector('textarea')?.focus(); }}>{t}</button>)}</div>
+          </div>
+        )}
         {msgs.map((m, i) => <Message key={m.id} m={m} agentMap={agentMap} latest={i === msgs.length - 1} onOpenConv={openConv}
           onFile={(path) => setModal({ type: 'file', path })}
           onRef={(title) => openConv(m.refs?.find((r) => r.title === title)?.id ?? p.conversations.find((c) => c.title.toLowerCase() === title.toLowerCase())?.id)}
@@ -244,7 +275,9 @@ export default function ChatView({ ctx, conv, detached }) {
             <Avatar agent={agentMap[a]} id={a} />
             <div className="bubble">
               <div className="msg-head"><b>{nameOf(agentMap[a]) ?? a}</b> <span className={'status ' + st.status}>{STATUS_VI[st.status]}</span> {st.activity && <span className="muted small">· {st.activity}</span>}</div>
-              {t ? <Md text={t} /> : <div className="typing"><i /><i /><i /></div>}
+              {t && <Md text={t} />}
+              {(p.approvals ?? []).filter((x) => x.convId === conv.id && x.agentId === a).map((x) => <ApprovalCard key={x.id} ctx={ctx} a={x} />)}
+              {!t && st.status !== 'waiting' && <div className="typing"><i /><i /><i /></div>}
             </div>
           </div>
         ))}
@@ -255,20 +288,21 @@ export default function ChatView({ ctx, conv, detached }) {
         </div>
       </div>
 
-      <div className="composer">
+      <div className="composer" ref={composerRef}>
         <MentionInput value={text} onChange={setText} onSubmit={() => send()}
-          placeholder={running ? 'Agent đang trả lời. Vẫn nhắn được: @tên để gọi thêm người chạy song song…' : `Nhắn cho ${conv.type === 'group' ? 'nhóm' : (nameOf(agentMap[conv.agents[0]]) ?? '@' + conv.agents[0])}…  @ nhắc tên · @f: file · # cuộc trò chuyện khác · Enter gửi`}
+          placeholder={running ? 'Nhắn tiếp, hoặc @tên để gọi thêm người…' : `Nhắn cho ${conv.type === 'group' ? 'nhóm' : (nameOf(agentMap[conv.agents[0]]) ?? '@' + conv.agents[0])}…  @ gọi tên, @f: chèn file, # nhắc cuộc khác`}
           conv={conv} agents={withClaude(p.agents)} agentMap={agentMap} statuses={s.statuses}
           conversations={p.conversations} fileRefs={p.fileRefs} onRef={(title, id) => { setRefs((r) => ({ ...r, [title]: id })); call('memory.get', { project, id }).catch(() => {}); }}
           onInvite={(id) => update({ agents: [...conv.agents, id] })} />
         <div className="composer-bar">
-          <ModelEffortPicker compact models={models} value={turn} onChange={setTurn} inheritLabel="theo cài đặt" />
+          <ModelEffortPicker compact models={models} value={turn} onChange={setTurn} inheritLabel="mặc định" />
           <div className="seg" title="Mặc định agent trả lời ngắn. Chọn Chi tiết (hoặc viết 'chi tiết', 'giải thích', 'nói rõ') để có câu trả lời đầy đủ cho tin này.">
             <button className={!turn.detail ? 'on' : ''} onClick={() => setTurn({ ...turn, detail: false })}>Ngắn</button>
             <button className={turn.detail ? 'on' : ''} onClick={() => setTurn({ ...turn, detail: true })}>Chi tiết</button>
           </div>
           <span className="small muted mode-info">{conv.mode === 'discuss' ? `Thảo luận · phiên ${{ false: 'đầy đủ', true: 'nhẹ', ultra: 'siêu nhẹ' }[String(p.settings.modes.discuss.lite ?? 'ultra')]}` : `Làm việc · ${{ full: 'phiên đầy đủ', noConnectors: 'không connector claude.ai', project: 'chỉ cấu hình project' }[p.settings.modes.work.session ?? 'noConnectors']}`}</span>
-          <button className="primary" disabled={!text.trim()} onClick={() => send()}>Gửi</button>
+          {running && <button className="danger stop" onClick={() => call('chat.stop', { project, convId: conv.id })} title="Dừng mọi agent đang trả lời"><Icon name="stop" fill size={14} />Dừng</button>}
+          <button className="primary send" disabled={!text.trim()} onClick={() => send()} aria-label="Gửi" title="Gửi (Enter)"><Icon name="send" size={18} /></button>
         </div>
       </div>
     </div>
@@ -281,10 +315,10 @@ function Minutes({ m, agentMap, tasks, onAssign, onOpen }) {
   const unassigned = m.tasks.filter((it) => !it.taskId).length;
   return (
     <div className="minutes">
-      <div className="minutes-head" onClick={() => setOpen(!open)}>
-        <b>📌 Biên bản</b><span className="muted small">do @{m.by} chốt · {m.decisions.length} quyết định · {m.tasks.length} việc</span>
+      <div className="minutes-head" aria-expanded={open} {...act(() => setOpen(!open))}>
+        <Icon name="pin" /><b>Biên bản</b><span className="muted small ellipsis">do @{m.by} chốt · {m.decisions.length} quyết định · {m.tasks.length} việc</span>
         {unassigned > 0 && <span className="chip acc">{unassigned} việc chưa giao</span>}
-        <div className="spacer" /><span className="muted">{open ? '▾' : '▸'}</span>
+        <div className="spacer" /><Chevron open={open} />
       </div>
       {open && <>
         {m.decisions.length > 0 && <><div className="mh">Quyết định</div><ul>{m.decisions.map((d, i) => <li key={i}>{renderText(d)}</li>)}</ul></>}
@@ -321,7 +355,7 @@ function Message({ m, agentMap, busy, latest, onForce, onMore, onAsk, onAssign, 
     m.context?.pct != null && `context ${m.context.pct}%`,
   ].filter(Boolean).join('\n');
   return (
-    <div className="msg agent">
+    <div className={'msg agent' + (latest ? ' latest' : '')}>
       <Avatar agent={a} id={m.agentId} />
       <div className="bubble">
         <div className="msg-head"><b>{nameOf(a) ?? m.agentId}</b>{a?.domain && <span className="role"> · {a.domain}</span>}</div>
@@ -336,7 +370,7 @@ function Message({ m, agentMap, busy, latest, onForce, onMore, onAsk, onAssign, 
           </div>
         )}
         <div className="meta" title={tip}>
-          {m.model ?? m.requestedModel ?? 'model mặc định'} · {m.effort ?? 'effort mặc định'}
+          {(m.model ?? m.requestedModel ?? 'model mặc định').replace(/^claude-/, '')} · {m.effort ?? 'effort mặc định'}
           {u && <> · {fmtTok(u.in + u.cacheRead + u.cacheWrite)}→{fmtTok(u.out)} tok</>}
           {m.cost != null && <> · ${m.cost.toFixed(3)}</>}
           <span className="actions">

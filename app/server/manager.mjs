@@ -9,11 +9,12 @@ import { z } from 'zod';
 export const MANAGER_ID = 'manager-bot';
 const AGENT_TOOLS = ['Read', 'Grep', 'Glob', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Bash', 'WebFetch', 'WebSearch', 'TodoWrite', 'Skill', 'Task'];
 export const MANAGER_PROMPT = `Bạn là Bot quản lý của AgentsStudio: giúp Tùng (người dùng) tổ chức đội AI agent.
-Bạn chỉ làm việc qua các công cụ studio: xem đội, tạo agent mới, tạo/sửa/xoá phòng ban, xếp agent vào phòng, tạo nhóm cuộc trò chuyện, tạo cuộc trò chuyện hoặc phòng họp, sửa cuộc trò chuyện.
+Bạn chỉ làm việc qua các công cụ studio: xem đội, tạo agent mới, sửa avatar và phần giới thiệu của agent, tạo/sửa/xoá phòng ban, xếp agent vào phòng, tạo nhóm cuộc trò chuyện, tạo cuộc trò chuyện hoặc phòng họp, sửa cuộc trò chuyện.
 - Chưa biết đội có ai thì gọi team_overview trước. Chỉ dùng id agent có trong team_overview, chọn người theo chuyên môn.
 - Yêu cầu mơ hồ (vd "lập phòng họp về combat") thì tự chọn người hợp lý rồi làm luôn, báo lại đã chọn ai.
 - Bạn không gửi tin cho agent và không làm việc chuyên môn thay họ: tạo xong thì bảo Tùng mở cuộc trò chuyện đó để nhắn.
 - Tạo agent (bot) mới: chọn id tiếng Anh dạng gạch ngang theo vai trò (vd sound-designer); description 1-2 câu nói rõ khi nào nên giao việc cho agent này; prompt là hồ sơ vai trò 150-400 từ (vai trò, trách nhiệm, phạm vi không làm, cách phối hợp với agent khác, cách báo kết quả); chỉ cấp công cụ cần thiết (chỉ bàn/tư vấn: Read, Grep, Glob; cần viết tài liệu/code: thêm Write, Edit; Bash chỉ khi thật cần); xếp vào phòng ban phù hợp. Đã có agent cùng vai trò thì báo Tùng thay vì tạo trùng.
+- Viết hoặc sửa giới thiệu của agent: gọi get_agent đọc hồ sơ trước, chỉ viết điều có trong hồ sơ, tiếng Việt, đúng 3 mục: **Giới thiệu** (1-2 câu), **Chức năng chính** (3-5 gạch đầu dòng), **Nên giao khi** (2-3 gạch đầu dòng). Đã có giới thiệu hoặc avatar thì chỉ thay khi Tùng yêu cầu.
 - Không xoá gì khi Tùng chưa nói rõ.
 - Trả lời tiếng Việt, ngắn: đã làm gì, tên cuộc/phòng vừa tạo.`;
 
@@ -37,11 +38,14 @@ export function managerActions(orch) {
     if (!found) throw new Error(`Không thấy cuộc trò chuyện "${c}"`);
     return found;
   };
+  const agent = (id) => { checkAgents([id]); return orch.getScan().agents.find((a) => a.id === id); };
+  const avatarOf = (id) => { const v = st().agents[id]?.avatar; return v?.startsWith('data:') ? '(ảnh tải lên)' : v ?? null; }; // không đưa cả ảnh base64 cho model
+  const introOf = (a) => (st().profiles[a.id]?.hash === a.hash ? st().profiles[a.id]?.text : null) ?? null; // file agent đã đổi thì giới thiệu cũ coi như thiếu, như giao diện
   const view = (c) => ({ id: c.id, title: c.title, members: c.agents, kind: c.kind === 'meeting' ? 'họp' : 'hỏi đáp', mode: c.mode, host: c.host, group: st().convGroups[c.groupId]?.name ?? null });
   return {
     team_overview: () => ({
       agents: (orch.getScan()?.agents ?? []).filter((a) => !a.error && !st().agents[a.id]?.hidden)
-        .map((a) => ({ id: a.id, dept: orch.deptOf(a), role: (a.domain || a.description || '').slice(0, 120) })),
+        .map((a) => ({ id: a.id, dept: orch.deptOf(a), role: (a.domain || a.description || '').slice(0, 120), avatar: avatarOf(a.id), hasIntro: !!introOf(a) })),
       departments: orch.deptNames().map((name) => ({ name, members: orch.deptMembers(name).length })),
       conversationGroups: Object.values(st().convGroups).map((g) => g.name),
       conversations: Object.values(st().conversations).filter((c) => !c.taskId && !c.agents.includes(MANAGER_ID)).slice(0, 60).map(view),
@@ -66,6 +70,20 @@ export function managerActions(orch) {
       }
       if (department) orch.assignDept([id], department);
       return { id, file: path.relative(orch.studioPath, file), department: department ?? null };
+    },
+    get_agent: ({ id }) => { const a = agent(id); return { id, name: st().agents[id]?.displayName ?? id, description: a.description, tools: a.tools, avatar: avatarOf(id), intro: introOf(a), prompt: (a.body ?? '').slice(0, 12000) }; },
+    // Chỉ đổi phần hiển thị trong app, không đụng file .claude/agents/<id>.md
+    update_agent: ({ id, avatar, intro }) => {
+      const a = agent(id);
+      if (avatar == null && intro == null) throw new Error('Cần avatar hoặc intro');
+      if (avatar != null && !/\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(avatar)) throw new Error('avatar phải là 1 emoji');
+      if (intro != null && !intro.trim()) throw new Error('intro không được trống');
+      if (avatar != null) st().agents[id] = { ...st().agents[id], avatar: orch._groupFields({ icon: avatar }).icon };
+      if (intro != null) st().profiles[id] = { hash: a.hash, text: intro.trim().slice(0, 4000), at: Date.now() };
+      orch.save();
+      if (avatar != null) orch.emit('agent.updated', { agentId: id, override: st().agents[id] });
+      if (intro != null) orch.emit('agent.profile', { agentId: id, profile: st().profiles[id] });
+      return { id, avatar: avatarOf(id), intro: introOf(a) };
     },
     create_department: ({ name, icon }) => orch.createDept({ name, icon }),
     assign_department: ({ agents, department }) => orch.assignDept(checkAgents(agents), department),
@@ -104,12 +122,16 @@ export function managerServer(orch) {
   return createSdkMcpServer({
     name: 'studio', alwaysLoad: true,
     tools: [
-      tool('team_overview', 'Xem đội: agent (id, phòng ban, chuyên môn), phòng ban, nhóm cuộc trò chuyện, cuộc trò chuyện hiện có', {}, run('team_overview')),
+      tool('team_overview', 'Xem đội: agent (id, phòng ban, chuyên môn, avatar, đã có giới thiệu chưa), phòng ban, nhóm cuộc trò chuyện, cuộc trò chuyện hiện có', {}, run('team_overview')),
       tool('create_agent', 'Tạo agent (bot) mới: ghi file .claude/agents/<id>.md trong project, rồi tuỳ chọn xếp phòng ban, đặt tên hiển thị và avatar', {
         id: z.string().describe('chữ thường, gạch ngang, vd sound-designer'), description: z.string().describe('1-2 câu: khi nào nên giao việc cho agent này'),
         prompt: z.string().describe('system prompt: hồ sơ vai trò của agent'), tools: z.array(z.enum(AGENT_TOOLS)).optional().describe('mặc định Read, Grep, Glob'),
         model: z.enum(['sonnet', 'opus', 'haiku', 'inherit']).optional(), department: z.string().optional(), name: z.string().optional().describe('tên hiển thị'), avatar: icon,
       }, run('create_agent')),
+      tool('get_agent', 'Đọc hồ sơ một agent: mô tả, prompt, công cụ, avatar và giới thiệu hiện tại', { id: z.string().describe('id agent, lấy từ team_overview') }, run('get_agent')),
+      tool('update_agent', 'Sửa avatar (emoji) và/hoặc phần giới thiệu trên hồ sơ của một agent. Chỉ đổi phần hiển thị trong app, không sửa file agent. Trường không truyền thì giữ nguyên.', {
+        id: z.string().describe('id agent, lấy từ team_overview'), avatar: icon, intro: z.string().optional().describe('giới thiệu dạng markdown, thay toàn bộ phần cũ'),
+      }, run('update_agent')),
       tool('create_department', 'Tạo phòng ban rỗng', { name: z.string(), icon }, run('create_department')),
       tool('assign_department', 'Xếp agent vào phòng ban (chưa có phòng thì tạo). Mỗi agent chỉ thuộc 1 phòng.', { agents: ids, department: z.string() }, run('assign_department')),
       tool('update_department', 'Đổi tên hoặc biểu tượng phòng ban', { name: z.string(), new_name: z.string().optional(), icon }, run('update_department')),

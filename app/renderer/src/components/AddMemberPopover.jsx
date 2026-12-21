@@ -45,7 +45,7 @@ export default function AddMemberPopover({ agents, members, warnAt, onAdd, onClo
           <option value="">Tất cả nhóm</option>
           {groups.map((g) => <option key={g} value={g}>{g}</option>)}
         </select>
-        <label className="small"><input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} /> gồm agent đã ẩn</label>
+        <label className="small"><input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} />Cả người đã ẩn</label>
       </div>
       <div className="am-list">
         {list.length === 0 && <div className="mention-empty">Không tìm thấy nhân sự phù hợp{q ? ` với “${q}”` : ''}.</div>}

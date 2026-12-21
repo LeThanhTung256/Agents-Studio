@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { call } from '../api.js';
-import { nameOf } from './Common.jsx';
+import { Modal, ModalHead, nameOf } from './Common.jsx';
 
 // Giao việc: người nhận, việc, tiêu chí xong. Chạy ngay ở chế độ Làm việc trong cuộc trò chuyện riêng của task.
 export default function NewTask({ ctx, initial = {}, onClose }) {
@@ -13,21 +13,19 @@ export default function NewTask({ ctx, initial = {}, onClose }) {
     try { const t = await call('task.create', { project, ...f, run: true }); setSel({ type: 'conv', id: t.convId }); onClose(); } catch (e) { setErr(e.message); }
   };
   return (
-    <div className="modal-bg" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h3>Giao việc</h3>
-        <select value={f.owner} onChange={set('owner')}>
-          <option value="">— Chọn người nhận việc —</option>
+    <Modal title="Giao việc" onClose={onClose}>
+        <ModalHead title="Giao việc" onClose={onClose} />
+        <label className="field"><span>Ai làm</span><select autoFocus={!f.owner} value={f.owner} onChange={set('owner')}>
+          <option value="">Chọn người nhận việc</option>
           {agents.map((a) => <option key={a.id} value={a.id}>{nameOf(a)}{a.domain ? ' · ' + a.domain : ''}</option>)}
-        </select>
-        <input placeholder="Việc gì (vd: Làm prototype ghép hình)" value={f.title} onChange={set('title')} />
-        <textarea rows={3} placeholder="Yêu cầu cụ thể (không bắt buộc)" value={f.brief} onChange={set('brief')} />
-        <input placeholder="Xong khi… (vd: mở index.html là chơi được)" value={f.acceptance} onChange={set('acceptance')} />
+        </select></label>
+        <label className="field"><span>Việc gì</span><input autoFocus={!!f.owner} placeholder="Làm prototype ghép hình" value={f.title} onChange={set('title')} /></label>
+        <label className="field"><span>Yêu cầu cụ thể <i className="muted">không bắt buộc</i></span><textarea rows={3} value={f.brief} onChange={set('brief')} /></label>
+        <label className="field"><span>Xong khi <i className="muted">không bắt buộc</i></span><input placeholder="Mở index.html là chơi được" value={f.acceptance} onChange={set('acceptance')} /></label>
         {f.context && <details><summary className="small">Bối cảnh gửi kèm ({f.context.length} ký tự, cắt còn 2000)</summary><pre className="body">{f.context}</pre></details>}
         <div className="muted small">Chạy ở chế độ Làm việc, trong cuộc trò chuyện riêng (tab Việc). Người nhận báo xong kèm HANDOFF thì app tự giao tiếp, tối đa 3 bước, kèm kết quả.</div>
         {err && <div className="issue error">{err}</div>}
         <div className="row-btns"><div className="spacer" /><button onClick={onClose}>Huỷ</button><button className="primary" disabled={!f.owner || !f.title.trim()} onClick={create}>Giao & chạy</button></div>
-      </div>
-    </div>
+    </Modal>
   );
 }

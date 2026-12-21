@@ -52,7 +52,7 @@ export function ownConfig(root) {
   const { agents, skills } = scanProject(root);
   const out = { agents: agents.filter((a) => a.scope === 'project').map((a) => a.id), skills,
     hooks: ownHooks(root).flatMap(([event, list]) => list.flatMap((m) => (m.hooks ?? []).map((h) => ({ event, command: String(h.command ?? h.url ?? h.prompt ?? h.type) })))),
-    allow: studioPermissions(root).allow ?? [] };
+    allow: studioPermissions(root, true).allow ?? [], }; // allow chỉ có hiệu lực khi folder đã trust (xem studioPermissions)
   return Object.values(out).some((l) => l.length) ? out : null;
 }
 // Claude Code chạy hook ở folder studio (projectConfigRoot): đưa hook của project về đúng folder project

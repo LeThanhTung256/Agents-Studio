@@ -1,0 +1,78 @@
+/* Bố cục cửa sổ project: ba cột kéo được, dải thu gọn bên trái, vùng làm việc chia khung. Chỉ dùng biến màu của styles.css nên theme nào cũng đúng */
+.main {
+  /* độ rộng do người dùng kéo (--left/--right) thì tối đa 30% cửa sổ: cửa sổ hẹp vẫn còn chỗ cho giữa */
+  --cl: min(var(--left, clamp(200px, 22vw, 280px)), 30vw); --cr: min(var(--right, clamp(220px, 25vw, 310px)), 30vw);
+  flex: 1; display: grid; grid-template-columns: var(--cl) 8px minmax(0, 1fr) 8px var(--cr); padding: 0 8px 8px; min-height: 0;
+}
+.main.railed { --cl: 56px; } .main.collapsed { --cr: 48px; }
+.sidebar[hidden] { display: none; }
+.icon.left { transform: scaleX(-1); } .icon.down { transform: rotate(90deg); } .icon.right { transform: rotate(-90deg); }
+
+/* vạch kéo: vùng bấm 8px đúng bằng khe giữa hai khung, chỉ hiện vạch khi trỏ vào, focus hoặc đang kéo */
+.splitter { position: relative; z-index: 3; touch-action: none; cursor: col-resize; border-radius: 4px; } .splitter.sy { cursor: row-resize; }
+.splitter::after { content: ""; position: absolute; inset: 12px 3px; border-radius: 2px; background: var(--acc-fg); opacity: 0; transition: opacity .15s; } .splitter.sy::after { inset: 3px 12px; }
+.splitter:is(:hover, :focus-visible, :active)::after { opacity: 1; } .splitter:focus-visible { outline: none; } .splitter:focus-visible::after { box-shadow: 0 0 0 1px var(--bg), 0 0 0 3px var(--acc-fg); }
+.workspace > .splitter { position: absolute; } .workspace > .splitter.sx { width: 8px; } .workspace > .splitter.sy { height: 8px; }
+/* đang kéo: iframe (PDF, trang xem trước) không được nuốt chuột, chữ không bị bôi đen */
+[data-drag] iframe { pointer-events: none; } [data-drag="row"], [data-drag="row"] * { cursor: col-resize !important; user-select: none; } [data-drag="col"], [data-drag="col"] * { cursor: row-resize !important; user-select: none; }
+
+/* cột trái thu gọn */
+.rail { align-items: center; gap: 6px; padding: 10px 0 0; }
+.rail-list { flex: 1; width: 100%; min-height: 0; overflow: hidden auto; scrollbar-width: none; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 0 10px; } .rail-list::-webkit-scrollbar { display: none; }
+.rail-item { position: relative; flex: none; width: 44px; height: 44px; padding: 0; background: transparent; color: var(--mut); border-radius: var(--r); }
+.rail-item.on, .rail-item.on:hover:not(:disabled) { background: var(--on); color: var(--fg); } .rail-item.on::before { content: ""; position: absolute; left: -5px; top: 11px; bottom: 11px; width: 3px; border-radius: 0 3px 3px 0; background: var(--acc-fg); }
+.rail-item:focus-visible { outline-offset: -2px; }
+.rail-item > .badge { position: absolute; top: 1px; right: 0; padding: 0 5px; font-size: 10px; } .rail-item > .dot { position: absolute; right: 4px; bottom: 4px; width: 10px; height: 10px; border: 2px solid var(--bg2); box-sizing: content-box; width: 8px; height: 8px; }
+.rail-duo { position: relative; width: 32px; height: 32px; } .rail-duo .avatar { position: absolute; top: 0; left: 0; } .rail-duo .avatar + .avatar { top: auto; left: auto; right: 0; bottom: 0; box-shadow: 0 0 0 2px var(--bg2); }
+/* fixed: thoát khỏi overflow của cột. Phần đệm trái để rê chuột từ biểu tượng sang khung mà khung không tắt */
+.rail-tip { position: fixed; left: 56px; z-index: 45; padding-left: 14px; }
+.rail-tip > div { width: 280px; display: flex; flex-direction: column; gap: 4px; padding: 11px 14px; font-size: 12.5px; line-height: 1.45; background: var(--bg3); border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--shadow); overflow-wrap: anywhere; }
+.rail-tip b { font: 600 14px/1.35 var(--round); } .rail-tip .dot { display: inline-block; margin-right: 3px; } .rail-tip .muted { color: color-mix(in srgb, var(--mut) 70%, var(--fg)); }
+.rail-last { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; border-top: 1px solid var(--line); margin-top: 3px; padding-top: 6px; }
+
+/* vùng làm việc: khung và nội dung tab đặt theo --x/--y/--w/--h do Workspace.jsx tính */
+.workspace { position: relative; min-width: 0; min-height: 0; }
+.pane { position: absolute; left: var(--x); top: var(--y); width: var(--w); height: var(--h); }
+.pane > .empty { margin: auto; }
+.pane-head { height: 38px; flex: none; display: flex; align-items: center; container: panehead / inline-size; gap: 2px; padding: 0 6px 0 0; border-bottom: 1px solid var(--line); } .pane-head > .icon-btn { color: var(--mut); } .pane-head > .icon-btn:hover { color: var(--fg); }
+.pane-tabs { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 2px; padding: 0 6px; overflow: auto hidden; scrollbar-width: none; scroll-padding-inline: 16px; padding-inline: 10px; mask-image: linear-gradient(90deg, transparent, #000 10px calc(100% - 10px), transparent); } .pane-tabs::-webkit-scrollbar { display: none; }
+.pane-tab { position: relative; display: flex; align-items: center; flex: 0 1 240px; min-width: 124px; height: 28px; border-radius: var(--r-sm); color: var(--mut); } .pane-tab:hover { background: var(--hover); }
+.pane-tab.on { min-width: min(150px, 100%); background: color-mix(in srgb, var(--fg) 9%, transparent); color: var(--fg); } .pane.focus .pane-tab.on { background: var(--on); }
+.pane-tab.on::after { content: ""; position: absolute; inset: auto 9px -5px; height: 2px; border-radius: 2px; background: var(--mut); opacity: .5; } .pane.focus .pane-tab.on::after { background: var(--acc-fg); opacity: 1; }
+@container panehead (max-width: 280px) { .pane-head [aria-label="Chia phải"] { display: none; } } /* vẫn có trong menu ⋯ */
+.pane-tab.before { box-shadow: -2px 0 0 var(--acc-fg); }
+.pane-tab > button, .pane-tab > button:hover:not(:disabled) { background: none; color: inherit; } .pane-tab > [role="tab"] { flex: 1; min-width: 0; height: 100%; justify-content: flex-start; padding: 0 2px 0 8px; font-size: 12.5px; } .pane-tab.on > [role="tab"] { font-weight: 600; }
+.tab-icon { flex: none; display: grid; place-items: center; min-width: 18px; } .pane-tab .badge { flex: none; }
+.pane-tab > .tab-x { flex: none; padding: 4px; margin-right: 4px; display: none; border-radius: var(--r-xs); } .pane-tab:is(:hover, .on) > .tab-x { display: inline-flex; } .pane-tab > .tab-x:hover:not(:disabled) { background: var(--hover); }
+/* nội dung nằm đè lên khung, dưới dải tab; chừa 2px cho viền khung (theme LGBT viền 2px) */
+.pane-view { position: absolute; left: calc(var(--x) + 2px); top: calc(var(--y) + 39px); width: calc(var(--w) - 4px); height: calc(var(--h) - 41px); overflow: hidden; border-radius: 0 0 calc(var(--r-lg) - 2px) calc(var(--r-lg) - 2px); display: flex; flex-direction: column; container-type: size; outline: none; }
+.pane-view.off { visibility: hidden; } /* giữ kích thước và vị trí cuộn; nháp nằm trong ô nhập */
+.pane-view > * { flex: 1; min-height: 0; height: auto; } .pane-view > .viewer { width: auto !important; display: flex; flex-direction: column; } .pane-view .viewer-head [aria-label="Đóng"] { display: none; } .pane-view .viewer-head { flex-wrap: wrap; } .pane-view .viewer-head > .grow { flex: 1 1 160px; }
+.pane-view.solo { position: static; flex: 1; width: auto; height: auto; min-height: 0; border-radius: 0; }
+.blank-pane { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; justify-content: safe center; align-items: center; gap: 2px; padding: 12px; } .blank-pane .empty { padding: 10px; } .blank-pane .continue-row { width: 100%; max-width: 420px; margin: 0; flex: none; } .blank-pane > .ghost { margin-top: 8px; }
+.drop-hint > span { position: absolute; inset: 0; margin: auto; width: fit-content; height: fit-content; padding: 6px 14px; font-weight: 600; background: var(--bg3); border-radius: 999px; box-shadow: var(--shadow); text-align: center; }
+.drop-hint { position: absolute; left: var(--x); top: var(--y); width: var(--w); height: var(--h); z-index: 6; pointer-events: none; border-radius: var(--r-lg); border: 2px solid var(--acc-fg); background: color-mix(in srgb, var(--acc) 24%, transparent); transition: left .1s, top .1s, width .1s, height .1s; }
+.tab-menu { position: fixed; top: auto; right: auto; min-width: 220px; } .tab-menu > button:focus-visible { outline-offset: -2px; }
+
+/* khung hẹp (phần riêng của khung chat, hồ sơ nằm ở styles.css) */
+@container (max-width: 620px) {
+  .add-member { position: static; } .members { position: relative; }
+  .viewer-head { gap: 6px; padding: 8px 12px; } .viewer-head button { padding: 4px 9px; font-size: 12px; } .viewer-body { padding: 14px 16px; }
+}
+@container (max-width: 300px) { .head-modes { flex-wrap: wrap; } .composer .picker { min-width: 0; } .composer .picker select { flex: 1 1 0; min-width: 0; } }
+/* khung thấp (chia dưới): bảng gợi ý @, menu không bị cắt; đầu cuộc trò chuyện gọn lại */
+.pane-view .mention-pop { max-height: min(320px, 100cqh - 150px); max-width: calc(100cqw - 24px); } .pane-view :is(.conv-menu, .am-pop) { max-height: calc(100cqh - 60px); overflow-y: auto; }
+@container (max-height: 420px) { .chat-head { padding-block: 6px; gap: 4px; } .msgs { padding-block: 10px; } .composer textarea, .composer textarea:focus { height: 34px; } .chat-empty .stack.big, .chat-empty p { display: none; } .starters { margin-top: 8px; } }
+
+/* cửa sổ tách riêng: thanh trên có nút đưa về */
+.panel-window .winbar { height: auto; min-height: max(var(--tb-h), 40px); display: flex; align-items: center; justify-content: flex-end; padding: 0 var(--inset-r) 0 calc(12px + var(--inset-l)); } .winbar button { -webkit-app-region: no-drag; color: var(--mut); }
+.panel-window .chat-head { border-top: 1px solid var(--line); }
+
+/* theme LGBT: tab và chỗ sẽ thả theo màu cờ; chữ trên nền tối của cờ dùng --fg */
+:root[data-theme="pride"] {
+  .pane.focus .pane-tab.on, .rail-item.on, .rail-item.on:hover:not(:disabled) { background: linear-gradient(90deg, var(--flag-dk)); }
+  .pane.focus .pane-tab.on::after { background: linear-gradient(90deg, var(--flag)); } .rail-item.on::before { background: linear-gradient(var(--flag)); }
+  .splitter::after { background: linear-gradient(var(--flag)); } .splitter.sy::after { background: linear-gradient(90deg, var(--flag)); }
+  .pane:not(.focus) { background: linear-gradient(var(--bg2), var(--bg2)) padding-box, linear-gradient(135deg, var(--flag-dk)) border-box; } /* nhiều khung: chỉ khung đang chọn viền sáng */
+  .pane-tab .avatar, .rail-item .avatar { box-shadow: none; }
+}

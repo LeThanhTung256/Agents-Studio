@@ -20,7 +20,7 @@ export function channel() {
   };
 }
 
-const withTimeout = (p, ms, label) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(label + ': quá thời gian')), ms))]);
+export const withTimeout = (p, ms, label) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(label + ': quá thời gian')), ms))]);
 const short = (v, n = 160) => { const s = typeof v === 'string' ? v : JSON.stringify(v); return s.length > n ? s.slice(0, n) + '…' : s; };
 export const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Bash']);
 const EDIT_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
@@ -49,25 +49,39 @@ export function describeTool(name, input = {}) {
   return `${name} ${short(input, 100)}`;
 }
 
-// Kiểm tra project mà KHÔNG gọi model (không tốn token): tài khoản, model, MCP, agent, % gói.
-export async function probeProject(projectPath, { timeoutMs = 25000 } = {}) {
+// Phiên Claude Code ngầm chỉ để hỏi/điều khiển (không gọi model, không lưu phiên)
+export function openControl(projectPath) {
   const input = channel(); const ac = new AbortController();
   const q = query({ prompt: input.iterable(), options: { pathToClaudeCodeExecutable: claudePath(), cwd: projectPath, settingSources: ['user', 'project', 'local'], abortController: ac, persistSession: false, stderr: () => {} } });
   const drain = (async () => { try { for await (const _ of q) { /* bỏ qua */ } } catch { /* abort */ } })();
+  return { q, close: () => { input.end(); ac.abort(); return Promise.race([drain, new Promise((r) => setTimeout(r, 1500))]); } };
+}
+
+// Connector claude.ai (Gmail, Drive…) nạp sau khi phiên mở ~3 giây: hỏi ngay thì thiếu, nên chờ danh sách ổn định
+async function settledMcp(q) {
+  for (const t0 = Date.now(); ;) {
+    const list = await q.mcpServerStatus(); const t = Date.now() - t0;
+    if (t >= 8000 || (t >= 4000 && !list.some((s) => s.status === 'pending'))) return list;
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+}
+
+// Kiểm tra project mà KHÔNG gọi model (không tốn token): tài khoản, model, MCP, agent, % gói.
+export async function probeProject(projectPath, { timeoutMs = 25000 } = {}) {
+  const { q, close } = openControl(projectPath);
   const out = {};
   const tasks = {
     init: () => q.initializationResult(),
     account: () => q.accountInfo(),
     models: () => q.supportedModels(),
-    mcp: () => q.mcpServerStatus(),
     agents: () => q.supportedAgents(),
     usage: () => q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }),
+    mcp: () => settledMcp(q),
   };
   for (const [k, fn] of Object.entries(tasks)) {
     try { out[k] = await withTimeout(fn(), timeoutMs, k); } catch (e) { out[k + 'Error'] = e.message; }
   }
-  input.end(); ac.abort();
-  await Promise.race([drain, new Promise((r) => setTimeout(r, 1500))]);
+  await close();
   return out;
 }
 
